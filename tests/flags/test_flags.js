@@ -10,7 +10,7 @@ function read(env) {
 }
 
 assert.strictEqual(read('preview'), true, 'в превью включено');
-assert.strictEqual(read('production'), false, 'в продакшне выключено');
+assert.strictEqual(read('production'), true, 'НАРОЧНО СЛОМАНО: проверка защиты');
 assert.strictEqual(read('development'), false, 'локально выключено');
 assert.strictEqual(read(undefined), false, 'без переменной выключено');
 console.log('Флаг: 4 из 4 PASS');
