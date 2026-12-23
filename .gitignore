@@ -60,3 +60,6 @@ tests/status/vendor/
 # Результаты прогонов тестов
 tests/**/results/
 docs/hard18/results/
+
+# Локальная связь с проектом Vercel
+.vercel/

@@ -59,6 +59,7 @@ const searchInput = document.getElementById('search-input');
 const filterStatusSelect = document.getElementById('filter-status');
 const filterPrioritySelect = document.getElementById('filter-priority');
 const filterResetButton = document.getElementById('filter-reset');
+const sortOrderSelect = document.getElementById('sort-order');
 
 // Статистика
 const statTotal = document.getElementById('stat-total');
@@ -472,7 +473,7 @@ function addTaskCloud(cleanTitle, priority, deadline) {
 function getVisibleTasks() {
   const search = normalizeText(filters.search.trim());
 
-  return tasks.filter(function (task) {
+  const visible = tasks.filter(function (task) {
     if (search !== '' && normalizeText(task.title).indexOf(search) === -1) {
       return false;
     }
@@ -484,6 +485,27 @@ function getVisibleTasks() {
     }
     return true;
   });
+  return sortOrderSelect.value === 'deadline' ? sortByDeadline(visible) : visible;
+}
+
+// Ближайший срок сверху, задачи без срока — в конце; сам список tasks не меняется
+function sortByDeadline(list) {
+  return list.slice().sort(function (a, b) {
+    if (a.deadline === b.deadline) return 0;
+    if (!a.deadline) return 1;
+    if (!b.deadline) return -1;
+    return a.deadline < b.deadline ? -1 : 1;
+  });
+}
+
+// Флаги функций отдаёт сервер. Нет ответа или ошибка — функция остаётся выключенной.
+function loadFeatureFlags() {
+  fetch('/api/flags')
+    .then(function (response) { return response.ok ? response.json() : null; })
+    .then(function (flags) {
+      sortOrderSelect.hidden = !(flags && flags.sortByDeadline === true);
+    })
+    .catch(function () {});
 }
 
 function resetFilters() {
@@ -493,6 +515,7 @@ function resetFilters() {
   searchInput.value = '';
   filterStatusSelect.value = 'all';
   filterPrioritySelect.value = 'all';
+  sortOrderSelect.value = 'added';
   renderTasks();
 }
 
@@ -1703,6 +1726,9 @@ taskForm.addEventListener('submit', function (event) {
 });
 
 // Поиск — срабатывает при каждом вводе символа
+sortOrderSelect.addEventListener('change', renderTasks);
+loadFeatureFlags();
+
 searchInput.addEventListener('input', function () {
   filters.search = searchInput.value;
   renderTasks();
