@@ -30,3 +30,5 @@ jobs:
         run: npm test
       - name: Тесты интерфейса в Chrome
         run: CHROME_PATH="$(which google-chrome)" python -I tests/ui/run_ui_tests.py
+      - name: Сквозной тест приложения с базой
+        run: CHROME_PATH="$(which google-chrome)" python -I tests/e2e/run_e2e.py

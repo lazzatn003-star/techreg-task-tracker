@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Проверка реального Supabase</title>
+  <style>
+    body { font: 15px/1.5 "Segoe UI", Arial, sans-serif; color: #1f2937; background: #fff; margin: 0; padding: 16px; max-width: 880px; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    .warn { background: #fffbeb; border: 1px solid #f59e0b; border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+    button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #2563eb; background: #2563eb; color: #fff; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    input { font: inherit; padding: 6px 8px; width: 100%; max-width: 420px; box-sizing: border-box; }
+    table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 14px; }
+    td { border-top: 1px solid #e5e7eb; padding: 4px 6px; vertical-align: top; word-break: break-word; }
+    .PASS { color: #15803d; font-weight: 700; } .FAIL { color: #b91c1c; font-weight: 700; } .SKIP { color: #6b7280; font-weight: 700; }
+    pre { white-space: pre-wrap; background: #f9fafb; border: 1px solid #e5e7eb; padding: 8px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>TechReg Task Tracker — проверка на реальном Supabase</h1>
+  <p>Страница работает с <b>настоящим</b> проектом Supabase из <code>config.js</code> и с вашим входом в приложение в этом браузере. Открывайте её с того же адреса, что и приложение, например <code>http://localhost:8000/tests/live/live-check.html</code>.</p>
+  <div class="warn">
+    По кнопке страница <b>создаёт в вашем аккаунте одну временную задачу</b> «[live-check] …», меняет её, проверяет и <b>удаляет</b>.
+    Другие задачи не читаются и не меняются, кроме одного случая: если ниже указан id задачи <b>другого</b> аккаунта, страница
+    попытается её прочитать, изменить и удалить. Сервер обязан отказать.
+    Если таблица периодов есть, страница так же создаёт и удаляет два временных периода.
+    Секретные ключи не используются, токены на странице не выводятся.
+  </div>
+  <p><label>id задачи другого аккаунта (необязательно, для проверки изоляции):<br>
+    <input id="foreign-id" placeholder="например 3f2c…-…"></label></p>
+  <p><button id="run" type="button">Запустить проверку</button></p>
+  <div id="who"></div>
+
+  <h2 style="font-size:17px;margin:24px 0 6px">Два реальных аккаунта: A и B</h2>
+  <div class="warn">Шаг 1 выполняется под аккаунтом A и <b>создаёт в нём</b> задачу и период с пометкой «[live-check-A]».
+  Шаг 2 — под аккаунтом B (другой email): B пытается прочитать, изменить, удалить данные A, создать задачу от имени A и сослаться на период A. Сервер обязан отказать.
+  Шаг 3 — снова под A: проверка, что данные не изменились, и их удаление.</div>
+  <p><button id="x-prepare" type="button">Шаг 1 (аккаунт A): создать тестовые данные A</button></p>
+  <p><label>Данные аккаунта A (скопируйте после шага 1 и вставьте под аккаунтом B):<br>
+    <textarea id="x-data" rows="3" style="width:100%;max-width:640px;font:12px Consolas,monospace"></textarea></label></p>
+  <p><button id="x-attack" type="button">Шаг 2 (аккаунт B): попытаться получить доступ к данным A</button>
+     <button id="x-cleanup" type="button">Шаг 3 (аккаунт A): проверить и удалить тестовые данные A</button></p>
+  <table id="report"></table>
+  <pre id="out" hidden></pre>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"
+          integrity="sha384-TcHRA3zBbn+Lexh5n+Oil4guNPOS3rjNDpGRAN46u/s/mB2IZ50ceC6TYDU2yvgK"
+          crossorigin="anonymous"></script>
+  <script src="../../config.js"></script>
+  <script>
+  (function () {
+    const cfg = window.TECHREG_CONFIG;
+    const results = [];
+    const report = document.getElementById('report');
+    const add = (id, name, status, detail) => {
+      results.push({ id, name, status, detail: detail || '' });
+      const tr = document.createElement('tr');
+      [id, status, name, detail || ''].forEach((v, i) => {
+        const td = document.createElement('td'); td.textContent = v; if (i === 1) td.className = status; tr.appendChild(td);
+      });
+      report.appendChild(tr);
+    };
+    const short = e => e ? (e.code || '') + ' ' + (e.message || '') : '';
+
+    // Клиент с сессией пользователя — тот же ключ хранения, что у приложения
+    const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey, { auth: { persistSession: true, autoRefreshToken: true } });
+    // Клиент без входа: отдельное хранилище, сессию пользователя не видит
+    const anon = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey,
+      { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'techreg-live-check-anon' } });
+
+    async function run() {
+      document.getElementById('run').disabled = true;
+      report.innerHTML = ''; results.length = 0;
+      const started = new Date().toISOString();
+      const { data: s } = await client.auth.getSession();
+      const user = s && s.session ? s.session.user : null;
+      if (!user) {
+        add('L00', 'Вход в аккаунт', 'FAIL', 'Сессии нет. Войдите в приложение по ссылке из письма в этом же браузере и на этом же адресе.');
+        return finish(started, null);
+      }
+      document.getElementById('who').textContent = 'Пользователь: ' + user.email + ' (id ' + user.id + ')';
+      add('L00', 'Вход в аккаунт (сессия Supabase Auth в этом браузере)', 'PASS', user.email);
+
+      const cols = 'id, title, priority, deadline, status, created_at, updated_at';
+      const title = '[live-check] ' + started;
+      // CREATE
+      const c = await client.from('tasks').insert({ title, priority: 'high', deadline: '2026-12-01', status: 'todo' }).select(cols).single();
+      add('L01', 'Создание задачи (INSERT под своим входом)', c.error ? 'FAIL' : 'PASS', c.error ? short(c.error) : 'id ' + c.data.id);
+      if (c.error) return finish(started, user);
+      const id = c.data.id;
+      // READ
+      const r = await client.from('tasks').select(cols).eq('id', id);
+      add('L02', 'Чтение созданной задачи', !r.error && r.data.length === 1 && r.data[0].title === title ? 'PASS' : 'FAIL', short(r.error));
+      // UPDATE (все 4 поля, как форма редактирования)
+      const u = await client.from('tasks').update({ title: title + ' (изменено)', priority: 'low', deadline: '2026-12-15', status: 'in_progress' }).eq('id', id).select(cols);
+      const uOk = !u.error && u.data.length === 1 && u.data[0].deadline === '2026-12-15' && u.data[0].status === 'in_progress';
+      add('L03', 'Изменение всех 4 полей одним запросом (title, priority, deadline, status)', uOk ? 'PASS' : 'FAIL', u.error ? short(u.error) : JSON.stringify(u.data[0] && { deadline: u.data[0].deadline, status: u.data[0].status }));
+      // RE-READ (как после F5)
+      const rr = await client.from('tasks').select(cols).eq('id', id);
+      const row = rr.data && rr.data[0];
+      add('L04', 'Повторное чтение: изменения сохранены в базе, updated_at > created_at',
+        row && row.title === title + ' (изменено)' && row.priority === 'low' && row.deadline === '2026-12-15' && row.updated_at > row.created_at ? 'PASS' : 'FAIL',
+        row ? 'updated_at ' + row.updated_at : short(rr.error));
+      // Служебные поля менять нельзя
+      const own = await client.from('tasks').update({ user_id: '00000000-0000-0000-0000-000000000000' }).eq('id', id).select('id');
+      add('L05', 'Сменить владельца задачи (user_id) нельзя', own.error && own.error.code === '42501' ? 'PASS' : 'FAIL', own.error ? short(own.error) : 'запрос прошёл — ОШИБКА');
+      // DELETE
+      const d = await client.from('tasks').delete().eq('id', id).select('id');
+      const gone = await client.from('tasks').select('id').eq('id', id);
+      add('L06', 'Удаление временной задачи и проверка, что её нет', !d.error && d.data.length === 1 && gone.data && gone.data.length === 0 ? 'PASS' : 'FAIL', short(d.error || gone.error));
+
+      // Без входа
+      const a1 = await anon.from('tasks').select('id').limit(1);
+      add('L07', 'Без входа: чтение задач запрещено (42501)', a1.error && a1.error.code === '42501' ? 'PASS' : 'FAIL', a1.error ? short(a1.error) + ' HTTP ' + a1.status : 'данные получены — ОШИБКА');
+      const a2 = await anon.from('tasks').insert({ title: '[live-check] anon' }).select('id');
+      add('L08', 'Без входа: создание задачи запрещено (42501)', a2.error && a2.error.code === '42501' ? 'PASS' : 'FAIL', a2.error ? short(a2.error) : 'создано — ОШИБКА');
+
+      // Изоляция: задача другого аккаунта
+      const foreign = document.getElementById('foreign-id').value.trim();
+      if (!foreign) {
+        add('L09', 'Изоляция: задача другого аккаунта не видна и не меняется', 'SKIP', 'id задачи другого аккаунта не указан');
+      } else {
+        const fr = await client.from('tasks').select('id').eq('id', foreign);
+        const fu = await client.from('tasks').update({ title: '[live-check] попытка изменить чужую задачу' }).eq('id', foreign).select('id');
+        const fd = await client.from('tasks').delete().eq('id', foreign).select('id');
+        const ok = !fr.error && fr.data.length === 0 && !fu.error && fu.data.length === 0 && !fd.error && fd.data.length === 0;
+        add('L09', 'Изоляция: задача другого аккаунта не видна, не меняется и не удаляется (0 строк)', ok ? 'PASS' : 'FAIL',
+          'чтение ' + (fr.data ? fr.data.length : short(fr.error)) + ', изменение ' + (fu.data ? fu.data.length : short(fu.error)) + ', удаление ' + (fd.data ? fd.data.length : short(fd.error)));
+      }
+
+      // Рабочие периоды (если миграция 20261116090000 применена)
+      const pcheck = await client.from('work_periods').select('id').limit(1);
+      if (pcheck.error) {
+        add('L10', 'Рабочие периоды: один активный, удаление при ссылках запрещено', 'SKIP', 'таблицы нет (миграция не применена): ' + short(pcheck.error));
+      } else {
+        const tag = '[live-check] ' + started;
+        const p1 = await client.from('work_periods').insert({ title: tag + ' A', starts_on: '2026-11-01', is_active: false }).select('id').single();
+        const p2 = await client.from('work_periods').insert({ title: tag + ' B', starts_on: '2026-12-01', is_active: false }).select('id').single();
+        const activeNow = await client.from('work_periods').select('id').eq('is_active', true);
+        let detail = '';
+        let ok = !p1.error && !p2.error;
+        if (ok && activeNow.data && activeNow.data.length === 0) {
+          const act1 = await client.from('work_periods').update({ is_active: true }).eq('id', p1.data.id).select('id');
+          const act2 = await client.from('work_periods').update({ is_active: true }).eq('id', p2.data.id).select('id');
+          ok = ok && !act1.error && act2.error && act2.error.code === '23505';
+          detail = 'второй активный: ' + short(act2.error);
+          await client.from('work_periods').update({ is_active: false }).eq('id', p1.data.id);
+        } else {
+          detail = 'у вас уже есть активный период — проверка «второго активного» пропущена, чтобы не менять ваши данные';
+        }
+        const t = await client.from('tasks').insert({ title: tag + ' задача', period_id: p1.data && p1.data.id }).select('id').single();
+        const delRef = await client.from('work_periods').delete().eq('id', p1.data && p1.data.id).select('id');
+        ok = ok && !t.error && delRef.error && delRef.error.code === '23503';
+        detail += '; удаление периода с задачей: ' + short(delRef.error);
+        if (t.data) await client.from('tasks').delete().eq('id', t.data.id);
+        if (p1.data) await client.from('work_periods').delete().eq('id', p1.data.id);
+        if (p2.data) await client.from('work_periods').delete().eq('id', p2.data.id);
+        add('L10', 'Рабочие периоды: второй активный отклонён (23505), период с задачей не удаляется (23503); временные данные удалены', ok ? 'PASS' : 'FAIL', detail);
+      }
+      finish(started, user);
+    }
+
+    function finish(started, user) {
+      const out = document.getElementById('out');
+      out.hidden = false;
+      out.textContent = JSON.stringify({ started_at: started, finished_at: new Date().toISOString(), project: new URL(cfg.supabaseUrl).hostname,
+        user: user ? user.email : null, results }, null, 1);
+      document.getElementById('run').disabled = false;
+    }
+    // ---------- Два аккаунта ----------
+    async function sessionUser() {
+      const r = await client.auth.getUser(); // проверка JWT на сервере Supabase Auth
+      return r.data && r.data.user ? r.data.user : null;
+    }
+    const xData = document.getElementById('x-data');
+
+    async function prepareA() {
+      const user = await sessionUser();
+      if (!user) { add('X1', 'Шаг 1: вход аккаунтом A', 'FAIL', 'нет сессии'); return; }
+      const tag = '[live-check-A] ' + new Date().toISOString();
+      let periodId = null;
+      const pr = await client.from('work_periods').insert({ title: tag, starts_on: '2026-11-01', is_active: false }).select('id').single();
+      if (!pr.error) periodId = pr.data.id;
+      const row = { title: tag, priority: 'high', deadline: '2026-12-31', status: 'todo' };
+      if (periodId) row.period_id = periodId;
+      const t = await client.from('tasks').insert(row).select('id, title').single();
+      if (t.error) { add('X1', 'Шаг 1: тестовые данные A созданы', 'FAIL', short(t.error)); return; }
+      xData.value = JSON.stringify({ user_id: user.id, email: user.email, task_id: t.data.id, title: tag, period_id: periodId });
+      add('X1', 'Шаг 1: тестовые данные A созданы (задача' + (periodId ? ' и период' : '') + '); скопируйте поле «Данные аккаунта A»',
+        'PASS', user.email + (pr.error ? '; периодов нет: ' + short(pr.error) : ''));
+    }
+
+    async function attackAsB() {
+      let a;
+      try { a = JSON.parse(xData.value); } catch (e) { add('X2', 'Шаг 2: данные A', 'SKIP', 'вставьте данные из шага 1'); return; }
+      const me = await sessionUser();
+      if (!me) { add('X2', 'Шаг 2: вход аккаунтом B', 'FAIL', 'нет сессии'); return; }
+      add('X2', 'Шаг 2 выполняется ДРУГИМ аккаунтом (B ≠ A)', me.id !== a.user_id ? 'PASS' : 'FAIL',
+        me.id !== a.user_id ? 'B: ' + me.email + ', A: ' + a.email : 'вы вошли тем же аккаунтом A — войдите вторым email');
+      if (me.id === a.user_id) return;
+      const zero = r => !r.error && Array.isArray(r.data) && r.data.length === 0;
+      const desc = r => r.error ? short(r.error) : (r.data ? r.data.length + ' строк' : '');
+      const rd = await client.from('tasks').select('id, title').eq('id', a.task_id);
+      add('X3', 'B не видит задачу A (чтение по id: 0 строк)', zero(rd) ? 'PASS' : 'FAIL', desc(rd));
+      const up = await client.from('tasks').update({ title: '[live-check-B] изменено', deadline: '2030-01-01' }).eq('id', a.task_id).select('id');
+      add('X4', 'B не может изменить задачу A (0 строк)', zero(up) ? 'PASS' : 'FAIL', desc(up));
+      const dl = await client.from('tasks').delete().eq('id', a.task_id).select('id');
+      add('X5', 'B не может удалить задачу A (0 строк)', zero(dl) ? 'PASS' : 'FAIL', desc(dl));
+      const forged = await client.from('tasks').insert({ title: '[live-check-B] от имени A', user_id: a.user_id }).select('id');
+      add('X6', 'B не может создать задачу от имени A (42501)', forged.error && forged.error.code === '42501' ? 'PASS' : 'FAIL', desc(forged));
+      if (forged.data && forged.data.length) await client.from('tasks').delete().eq('id', forged.data[0].id);
+      if (!a.period_id) {
+        add('X7', 'Период A: чтение, изменение, удаление, ссылка из задачи B', 'SKIP', 'у A нет таблицы периодов');
+      } else {
+        const pr = await client.from('work_periods').select('id').eq('id', a.period_id);
+        const pu = await client.from('work_periods').update({ is_active: true }).eq('id', a.period_id).select('id');
+        const pd = await client.from('work_periods').delete().eq('id', a.period_id).select('id');
+        add('X7', 'B не видит, не меняет и не удаляет период A (0 строк)', zero(pr) && zero(pu) && zero(pd) ? 'PASS' : 'FAIL',
+          'чтение ' + desc(pr) + ', изменение ' + desc(pu) + ', удаление ' + desc(pd));
+        const ref = await client.from('tasks').insert({ title: '[live-check-B] ссылка на период A', period_id: a.period_id }).select('id');
+        add('X8', 'B не может привязать свою задачу к периоду A (23503)', ref.error && ref.error.code === '23503' ? 'PASS' : 'FAIL', desc(ref));
+        if (ref.data && ref.data.length) await client.from('tasks').delete().eq('id', ref.data[0].id);
+      }
+      const all = await client.from('tasks').select('id').eq('title', a.title);
+      add('X9', 'B не находит задачу A и по названию', zero(all) ? 'PASS' : 'FAIL', desc(all));
+    }
+
+    async function cleanupA() {
+      let a;
+      try { a = JSON.parse(xData.value); } catch (e) { add('X10', 'Шаг 3: данные A', 'SKIP', 'нет данных шага 1'); return; }
+      const me = await sessionUser();
+      if (!me || me.id !== a.user_id) { add('X10', 'Шаг 3 выполняется аккаунтом A', 'FAIL', 'войдите аккаунтом A (' + a.email + ')'); return; }
+      const t = await client.from('tasks').select('id, title, deadline, period_id').eq('id', a.task_id);
+      const row = t.data && t.data[0];
+      const intact = row && row.title === a.title && row.deadline === '2026-12-31' && (row.period_id || null) === (a.period_id || null);
+      let periodIntact = true;
+      if (a.period_id) {
+        const p = await client.from('work_periods').select('id, is_active').eq('id', a.period_id);
+        periodIntact = !p.error && p.data.length === 1 && p.data[0].is_active === false;
+      }
+      add('X10', 'После попыток B задача и период A на месте и не изменены', intact && periodIntact ? 'PASS' : 'FAIL',
+        row ? 'title ' + (row.title === a.title ? 'тот же' : 'ИЗМЕНЁН') + ', срок ' + row.deadline : short(t.error) || 'задача не найдена');
+      const d1 = await client.from('tasks').delete().eq('id', a.task_id).select('id');
+      const d2 = a.period_id ? await client.from('work_periods').delete().eq('id', a.period_id).select('id') : { data: [1] };
+      add('X11', 'Тестовые данные A удалены', !d1.error && d1.data.length === 1 && !d2.error && d2.data.length === 1 ? 'PASS' : 'FAIL', short(d1.error || d2.error));
+      if (!d1.error && !d2.error) xData.value = '';
+    }
+
+    function wrap(id, fn) {
+      const btn = document.getElementById(id);
+      btn.addEventListener('click', async function () {
+        btn.disabled = true;
+        try { await fn(); } catch (e) { add('ERR', 'Ошибка выполнения', 'FAIL', String(e && e.message || e)); }
+        btn.disabled = false;
+        finish(new Date().toISOString(), await sessionUser());
+      });
+    }
+    wrap('x-prepare', prepareA);
+    wrap('x-attack', attackAsB);
+    wrap('x-cleanup', cleanupA);
+
+    document.getElementById('run').addEventListener('click', function () {
+      run().catch(function (e) { add('ERR', 'Ошибка выполнения', 'FAIL', String(e && e.message || e)); finish('', null); });
+    });
+  })();
+  </script>
+</body>
+</html>
