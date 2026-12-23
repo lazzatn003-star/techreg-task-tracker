@@ -286,7 +286,7 @@ function stub() {
     'window.alert=function(m){__errors.push("alert: "+m);};' +
     'window.confirm=function(m){__confirms.push(String(m));return __confirmAnswer;};' +
     'var __realFetch=window.fetch.bind(window);' +
-    'window.fetch=function(i,o){var u=new URL(typeof i==="string"?i:i.url,location.href);' +
+    'window.fetch=function(i,o){var u=new URL(typeof i==="string"?i:i.url,document.baseURI);' +
     'return u.host==="' + HOST + '"?window.parent.__pgrest(i,o):__realFetch(i,o);};' + CLOSE;
 }
 // Единственная правка кода для стенда: iframe с srcdoc имеет адрес about:srcdoc,

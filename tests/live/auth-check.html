@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Проверка Supabase Auth</title>
+  <style>
+    body { font: 15px/1.5 "Segoe UI", Arial, sans-serif; color: #1f2937; background: #fff; margin: 0; padding: 16px; max-width: 920px; }
+    h1 { font-size: 20px; margin: 0 0 8px; } h2 { font-size: 16px; margin: 22px 0 6px; }
+    .warn { background: #fffbeb; border: 1px solid #f59e0b; border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 14px; }
+    .note { color: #6b7280; font-size: 13px; }
+    button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid #2563eb; background: #2563eb; color: #fff; cursor: pointer; margin: 4px 4px 4px 0; }
+    button:disabled { opacity: .5; cursor: default; }
+    input { font: inherit; padding: 6px 8px; width: 100%; max-width: 520px; box-sizing: border-box; }
+    table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 14px; }
+    td { border-top: 1px solid #e5e7eb; padding: 4px 6px; vertical-align: top; word-break: break-word; }
+    .PASS { color: #15803d; font-weight: 700; } .FAIL { color: #b91c1c; font-weight: 700; } .SKIP { color: #6b7280; font-weight: 700; }
+    pre { white-space: pre-wrap; background: #f9fafb; border: 1px solid #e5e7eb; padding: 8px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>TechReg Task Tracker — проверка настоящего Supabase Auth</h1>
+  <p>Страница обращается к <b>реальному</b> Supabase Auth проекта из <code>config.js</code> и к вашему входу в этом браузере.
+  Откройте её на том же адресе, что и приложение: рабочий проект — <code>http://localhost:8000/tests/live/auth-check.html</code>, тестовый techreg-test — <code>http://127.0.0.1:8001/tests/live/auth-check.html</code> (<code>serve_techreg_test.py</code>).
+  Каждая проверка запускается отдельной кнопкой. Токены и коды на странице не выводятся.</p>
+
+  <h2>A1–A3. Сессия и способы входа (только чтение)</h2>
+  <button id="b-identities" type="button">Проверить сессию и привязанные способы входа</button>
+  <p class="note">A1 — сервер подтверждает сессию (<code>/auth/v1/user</code>). A2 — все способы входа (identities) принадлежат одной записи пользователя.
+  A3 — Google привязан только с подтверждённой почтой (если Google есть).</p>
+
+  <h2>A4. Привязка Google к этому аккаунту</h2>
+  <div class="warn">Нужны настроенный провайдер Google и включённый <b>Manual linking</b> (Authentication → Sign In / Providers).
+  Кнопка перенаправит на Google. После возврата нажмите кнопку A1–A3: в списке появится <code>google</code> с тем же id пользователя.</div>
+  <button id="b-link-google" type="button">Привязать Google (linkIdentity)</button>
+
+  <h2>A5. Неподтверждённый email не привязывается</h2>
+  <div class="warn">Отправит <b>одно письмо</b> на указанный адрес (и, при включённой защищённой смене, на текущий).
+  <b>Не переходите по ссылке из этого письма</b>, иначе email аккаунта сменится.</div>
+  <input id="new-email" placeholder="второй адрес, к которому у вас есть доступ">
+  <button id="b-email-change" type="button">Запросить смену email и проверить, что он НЕ привязан</button>
+
+  <h2>A6. Телефон: привязка только по коду из SMS (Supabase Auth, phone_change)</h2>
+  <div class="warn">Нужен настроенный провайдер Phone (Twilio Verify). Каждый запрос кода — одно SMS на ваш номер (пробный кредит Twilio).
+  Порядок: <b>1)</b> «Запросить код» → A6s, A6; <b>2)</b> для A6d дождитесь истечения срока кода (Twilio Verify — 10 минут; ждите 11) и введите этот код в поле A6d;
+  <b>3)</b> снова «Запросить код», введите новый код в поле ниже → A6c, A6b.</div>
+  <input id="phone" placeholder="+77001234567">
+  <button id="b-phone" type="button">Запросить код подтверждения телефона</button>
+  <input id="phone-code-old" placeholder="A6d: код, у которого истёк срок">
+  <button id="b-phone-expired" type="button">A6d: проверить истёкший код</button>
+  <input id="phone-code" placeholder="свежий код из SMS">
+  <button id="b-phone-verify" type="button">A6c + A6b: проверить код с чужим номером, затем со своим</button>
+
+  <h2>A10–A12. Телефон не создаёт второй аккаунт; вход по телефону — тот же пользователь</h2>
+  <div class="warn">A10 и A12 SMS не отправляют: сервер должен отказать раньше. A10 — запрос «зарегистрировать новый номер» в обход приложения
+  (<code>create_user: true</code>, номер <code>+15005550006</code> из документации Twilio, никому не принадлежит). A11 — одно SMS на привязанный номер.</div>
+  <button id="b-signup-phone" type="button">A10: попытка создать аккаунт только по телефону</button>
+  <button id="b-unlinked-login" type="button">A12: вход по непривязанному номеру</button>
+  <button id="b-phone-login" type="button">A11: запросить код входа на привязанный номер</button>
+  <input id="login-code" placeholder="код входа из SMS">
+  <button id="b-phone-login-verify" type="button">A11: войти по коду</button>
+
+  <h2>A7–A8. Одноразовая ссылка Magic Link и ограничение частоты</h2>
+  <div class="warn">A7 отправит <b>одно письмо</b> со ссылкой входа на ваш текущий email и сразу попробует отправить второе (ожидается отказ по частоте).
+  <b>Не нажимайте ссылку в письме.</b> Скопируйте её (правая кнопка → «Копировать адрес ссылки») и вставьте ниже для A8.</div>
+  <button id="b-rate" type="button">A7: отправить ссылку дважды подряд</button>
+  <input id="link" placeholder="ссылка из письма: https://…supabase.co/auth/v1/verify?token=…&type=…">
+  <button id="b-onetime" type="button">A8: использовать ссылку дважды (второй раз должен быть отказ)</button>
+  <p class="note">A9 (истёкшая ссылка): вставьте ссылку старше срока действия (по умолчанию 1 час) и нажмите A8 — первая же попытка должна быть отклонена.</p>
+
+  <table id="report"></table>
+  <pre id="out" hidden></pre>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"
+          integrity="sha384-TcHRA3zBbn+Lexh5n+Oil4guNPOS3rjNDpGRAN46u/s/mB2IZ50ceC6TYDU2yvgK"
+          crossorigin="anonymous"></script>
+  <script src="../../config.js"></script>
+  <script>
+  (function () {
+    const cfg = window.TECHREG_CONFIG;
+    const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey,
+      { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+    const results = [];
+    const report = document.getElementById('report');
+    const out = document.getElementById('out');
+    const short = e => e ? [e.code, e.status, e.message].filter(Boolean).join(' ') : '';
+    function add(id, name, status, detail) {
+      results.push({ id, name, status, detail: detail || '', at: new Date().toISOString() });
+      const tr = document.createElement('tr');
+      [id, status, name, detail || ''].forEach((v, i) => { const td = document.createElement('td'); td.textContent = v; if (i === 1) td.className = status; tr.appendChild(td); });
+      report.appendChild(tr);
+      out.hidden = false;
+      out.textContent = JSON.stringify({ project: new URL(cfg.supabaseUrl).hostname, results }, null, 1);
+    }
+    async function currentUser() {
+      const r = await client.auth.getUser(); // запрос к серверу: проверка JWT на стороне Supabase
+      return r.data && r.data.user ? r.data.user : null;
+    }
+    function busy(btn, fn) {
+      return async function () { btn.disabled = true; try { await fn(); } catch (e) { add('ERR', 'Ошибка выполнения', 'FAIL', String(e && e.message || e)); } btn.disabled = false; };
+    }
+    const $ = id => document.getElementById(id);
+
+    $('b-identities').addEventListener('click', busy($('b-identities'), async function () {
+      const user = await currentUser();
+      add('A1', 'Сервер Supabase Auth подтверждает сессию (getUser)', user ? 'PASS' : 'FAIL', user ? user.email + ' / id ' + user.id : 'нет действующей сессии — войдите в приложение');
+      if (!user) return;
+      const ids = await client.auth.getUserIdentities();
+      const list = (ids.data && ids.data.identities) || [];
+      const providers = list.map(i => i.provider);
+      const sameUser = list.length > 0 && list.every(i => i.user_id === user.id);
+      add('A2', 'Все способы входа (identities) относятся к одной записи пользователя', sameUser ? 'PASS' : 'FAIL',
+        'способы: ' + (providers.join(', ') || 'нет') + '; email подтверждён: ' + (user.email_confirmed_at ? 'да' : 'нет') +
+        '; телефон: ' + (user.phone ? 'есть, подтверждён: ' + (user.phone_confirmed_at ? 'да' : 'нет') : 'нет'));
+      const google = list.filter(i => i.provider === 'google');
+      if (google.length === 0) {
+        add('A3', 'Google привязан только с подтверждённой почтой', 'SKIP', 'Google не привязан (нужны шаг A4 и настройка провайдера)');
+      } else {
+        const ok = google.every(g => g.identity_data && g.identity_data.email_verified === true && g.user_id === user.id);
+        add('A3', 'Google привязан к той же записи, почта подтверждена провайдером', ok ? 'PASS' : 'FAIL',
+          google.map(g => (g.identity_data && g.identity_data.email) + ' email_verified=' + (g.identity_data && g.identity_data.email_verified)).join('; '));
+      }
+    }));
+
+    $('b-link-google').addEventListener('click', busy($('b-link-google'), async function () {
+      const r = await client.auth.linkIdentity({ provider: 'google', options: { redirectTo: location.href } });
+      if (r.error) add('A4', 'Привязка Google (linkIdentity)', 'FAIL', short(r.error) + ' — проверьте провайдер Google и Manual linking');
+    }));
+
+    $('b-email-change').addEventListener('click', busy($('b-email-change'), async function () {
+      const target = $('new-email').value.trim().toLowerCase();
+      const before = await currentUser();
+      if (!before || !target) { add('A5', 'Неподтверждённый email не привязывается', 'SKIP', 'нужны вход и адрес'); return; }
+      const r = await client.auth.updateUser({ email: target });
+      const after = await currentUser();
+      const ids = await client.auth.getUserIdentities();
+      const emails = ((ids.data && ids.data.identities) || []).map(i => (i.identity_data && i.identity_data.email || '').toLowerCase());
+      const notLinked = after && after.email === before.email && emails.indexOf(target) === -1;
+      add('A5', 'Запрошенный, но не подтверждённый email не стал email аккаунта и не появился среди способов входа',
+        notLinked ? 'PASS' : 'FAIL',
+        (r.error ? 'ответ: ' + short(r.error) + '; ' : 'письмо отправлено; ') + 'email аккаунта: ' + (after && after.email) +
+        (after && after.new_email ? '; ожидает подтверждения: ' + after.new_email : ''));
+    }));
+
+    const norm = p => p.replace(/[\s()-]/g, '');
+    // Другой номер: последняя цифра заменена — код выдан не ему
+    const otherNumber = p => { const n = norm(p); const d = n.slice(-1); return n.slice(0, -1) + (d === '9' ? '8' : String(Number(d) + 1)); };
+    const mask = p => p ? String(p).replace(/^(\+?\d{2})\d+(\d{2})$/, '$1******$2') : 'нет';
+
+    $('b-phone').addEventListener('click', busy($('b-phone'), async function () {
+      const phone = norm($('phone').value.trim());
+      const before = await currentUser();
+      if (!before || !phone) { add('A6', 'Неподтверждённый телефон не привязывается', 'SKIP', 'нужны вход и номер'); return; }
+      const r = await client.auth.updateUser({ phone: phone });
+      add('A6s', 'Supabase передал запрос кода SMS-провайдеру без ошибки (доставку подтверждает только полученное SMS)',
+        r.error ? 'FAIL' : 'PASS', r.error ? 'ответ Supabase: ' + short(r.error) : 'ошибок нет — проверьте SMS');
+      const after = await currentUser();
+      const ids = await client.auth.getUserIdentities();
+      const hasPhoneId = ((ids.data && ids.data.identities) || []).some(i => i.provider === 'phone');
+      const notLinked = after && after.id === before.id && !after.phone_confirmed_at && (after.phone || '') === (before.phone || '') && !hasPhoneId;
+      add('A6', 'После запроса кода телефон НЕ привязан (не стал номером аккаунта и способом входа)', notLinked ? 'PASS' : 'FAIL',
+        'телефон аккаунта: ' + mask(after && after.phone) + '; identity phone: ' + (hasPhoneId ? 'есть' : 'нет'));
+    }));
+
+    $('b-phone-expired').addEventListener('click', busy($('b-phone-expired'), async function () {
+      const phone = norm($('phone').value.trim()), code = $('phone-code-old').value.trim();
+      const user = await currentUser();
+      if (!user || !phone || !code) { add('A6d', 'Истёкший код отклонён', 'SKIP', 'нужны вход, номер и код, у которого истёк срок'); return; }
+      const r = await client.auth.verifyOtp({ phone: phone, token: code, type: 'phone_change' });
+      const after = await currentUser();
+      add('A6d', 'Код с истёкшим сроком отклонён, телефон не привязан', r.error && after && !after.phone_confirmed_at ? 'PASS' : 'FAIL',
+        (r.error ? short(r.error) : 'код принят — ОШИБКА') + '; телефон аккаунта подтверждён: ' + (after && after.phone_confirmed_at ? 'да' : 'нет'));
+    }));
+
+    $('b-phone-verify').addEventListener('click', busy($('b-phone-verify'), async function () {
+      const phone = norm($('phone').value.trim()), code = $('phone-code').value.trim();
+      const user = await currentUser();
+      if (!user || !phone || !code) { add('A6b', 'Подтверждённый телефон привязан к той же записи', 'SKIP', 'нужны вход, номер и код из SMS'); return; }
+      const wrong = await client.auth.verifyOtp({ phone: otherNumber(phone), token: code, type: 'phone_change' });
+      const mid = await currentUser();
+      add('A6c', 'Код подходит только к своему номеру: с другим номером отклонён, ничего не привязано',
+        wrong.error && mid && !mid.phone_confirmed_at ? 'PASS' : 'FAIL',
+        'другой номер ' + mask(otherNumber(phone)) + ': ' + (wrong.error ? short(wrong.error) : 'принят — ОШИБКА'));
+      const r = await client.auth.verifyOtp({ phone: phone, token: code, type: 'phone_change' });
+      const after = await currentUser();
+      const again = await client.auth.verifyOtp({ phone: phone, token: code, type: 'phone_change' });
+      const ids = await client.auth.getUserIdentities();
+      const list = (ids.data && ids.data.identities) || [];
+      const ok = !r.error && after && after.id === user.id && after.phone_confirmed_at && again.error && list.every(i => i.user_id === user.id);
+      add('A6b', 'Верный код: телефон привязан к ТОЙ ЖЕ записи пользователя; повтор того же кода отклонён',
+        ok ? 'PASS' : 'FAIL',
+        (r.error ? short(r.error) : 'id до ' + user.id + ', после ' + (after && after.id)) + '; способы входа: ' + list.map(i => i.provider).join(', ') +
+        '; повтор: ' + (again.error ? short(again.error) : 'принят — ОШИБКА'));
+    }));
+
+    $('b-signup-phone').addEventListener('click', busy($('b-signup-phone'), async function () {
+      const r = await client.auth.signInWithOtp({ phone: '+15005550006', options: { shouldCreateUser: true } });
+      const byHook = r.error && (r.error.status === 403 || /номеру телефона запрещена|hook/i.test(r.error.message));
+      add('A10', 'Сервер не создаёт аккаунт только по телефону (хук Before User Created, запрос в обход приложения)',
+        byHook ? 'PASS' : 'FAIL', r.error ? short(r.error) : 'запрос принят — пользователь мог быть создан, ОШИБКА');
+    }));
+
+    $('b-unlinked-login').addEventListener('click', busy($('b-unlinked-login'), async function () {
+      const r = await client.auth.signInWithOtp({ phone: '+15005550006', options: { shouldCreateUser: false } });
+      add('A12', 'Вход по непривязанному номеру отклонён, аккаунт не создаётся (shouldCreateUser: false)',
+        r.error ? 'PASS' : 'FAIL', r.error ? short(r.error) : 'код отправлен — ОШИБКА');
+    }));
+
+    $('b-phone-login').addEventListener('click', busy($('b-phone-login'), async function () {
+      const user = await currentUser();
+      if (!user || !user.phone_confirmed_at) { add('A11', 'Вход по телефону — тот же пользователь', 'SKIP', 'сначала привяжите телефон (A6b)'); return; }
+      const phone = '+' + String(user.phone).replace(/^\+/, '');
+      sessionStorage.setItem('techreg-auth-check-user', user.id);
+      sessionStorage.setItem('techreg-auth-check-phone', phone);
+      const r = await client.auth.signInWithOtp({ phone: phone, options: { shouldCreateUser: false } });
+      add('A11s', 'Код входа отправлен на привязанный номер', r.error ? 'FAIL' : 'PASS', r.error ? short(r.error) : 'проверьте SMS');
+    }));
+
+    $('b-phone-login-verify').addEventListener('click', busy($('b-phone-login-verify'), async function () {
+      const was = sessionStorage.getItem('techreg-auth-check-user'), phone = sessionStorage.getItem('techreg-auth-check-phone');
+      const code = $('login-code').value.trim();
+      if (!was || !phone || !code) { add('A11', 'Вход по телефону — тот же пользователь', 'SKIP', 'сначала запросите код входа'); return; }
+      await client.auth.signOut({ scope: 'local' });
+      const r = await client.auth.verifyOtp({ phone: phone, token: code, type: 'sms' });
+      const user = await currentUser();
+      const ids = await client.auth.getUserIdentities();
+      const providers = ((ids.data && ids.data.identities) || []).map(i => i.provider);
+      add('A11', 'После выхода вход по телефону открыл ТОТ ЖЕ аккаунт (тот же id, те же способы входа)',
+        !r.error && user && user.id === was ? 'PASS' : 'FAIL',
+        (r.error ? short(r.error) : 'id ' + (user && user.id) + ' (был ' + was + '), ' + (user && user.email)) + '; способы входа: ' + providers.join(', '));
+    }));
+
+    $('b-rate').addEventListener('click', busy($('b-rate'), async function () {
+      const user = await currentUser();
+      if (!user) { add('A7', 'Ограничение частоты отправки ссылки', 'SKIP', 'нужен вход'); return; }
+      const opts = { email: user.email, options: { shouldCreateUser: false, emailRedirectTo: location.origin + '/' } };
+      const first = await client.auth.signInWithOtp(opts);
+      const second = await client.auth.signInWithOtp(opts);
+      const limited = second.error && (second.error.status === 429 || /rate|security purposes|seconds/i.test(second.error.message));
+      add('A7', 'Повторная отправка ссылки сразу после первой отклонена сервером (429)', !first.error && limited ? 'PASS' : 'FAIL',
+        'первая: ' + (first.error ? short(first.error) : 'отправлена') + '; вторая: ' + (second.error ? short(second.error) : 'отправлена — ОШИБКА'));
+    }));
+
+    $('b-onetime').addEventListener('click', busy($('b-onetime'), async function () {
+      let url;
+      try { url = new URL($('link').value.trim()); } catch (e) { add('A8', 'Ссылка Magic Link одноразовая', 'SKIP', 'вставьте ссылку из письма'); return; }
+      const token = url.searchParams.get('token') || url.searchParams.get('token_hash');
+      const type = url.searchParams.get('type') === 'signup' ? 'signup' : 'email';
+      if (!token) { add('A8', 'Ссылка Magic Link одноразовая', 'SKIP', 'в ссылке нет token'); return; }
+      const first = await client.auth.verifyOtp({ token_hash: token, type: type });
+      const second = await client.auth.verifyOtp({ token_hash: token, type: type });
+      const user = await currentUser();
+      if (first.error) {
+        add('A9', 'Истёкшая ссылка отклонена с кодом otp_expired', first.error.code === 'otp_expired' ? 'PASS' : 'FAIL',
+          short(first.error) + (first.error.code === 'otp_expired' ? '' : ' — ссылка не принята по другой причине; это не доказательство истечения срока'));
+      } else {
+        add('A8', 'Ссылка Magic Link одноразовая: первый раз — вход, второй — отказ', second.error ? 'PASS' : 'FAIL',
+          'вход: ' + (user && user.email) + '; повтор: ' + (second.error ? short(second.error) : 'принят — ОШИБКА'));
+      }
+    }));
+  })();
+  </script>
+</body>
+</html>
