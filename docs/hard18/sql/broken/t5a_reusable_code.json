@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: использованный код принимается повторно",
+  "breaks_rule": "Одноразовый код нельзя использовать повторно",
+  "expected_failures": [
+    "T5.4"
+  ],
+  "replace": [
+    {
+      "from": "    elsif v_row.consumed_at is not null then\n      v_result := jsonb_build_object('status', 'used');\n",
+      "to": "    -- КОНТРОЛЬНАЯ ОШИБКА: проверка повторного использования удалена\n"
+    }
+  ]
+}

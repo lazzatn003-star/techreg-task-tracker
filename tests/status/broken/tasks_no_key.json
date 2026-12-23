@@ -1,0 +1,13 @@
+{
+  "title": "у задач нет первичного ключа",
+  "expected_failures": [
+    "U6"
+  ],
+  "replace": [
+    {
+      "file": "tasks",
+      "from": "uuid        primary key default gen_random_uuid(),",
+      "to": "uuid        not null default gen_random_uuid(),"
+    }
+  ]
+}

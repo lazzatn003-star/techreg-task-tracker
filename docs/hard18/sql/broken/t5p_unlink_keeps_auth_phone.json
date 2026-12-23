@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: после отвязки номер остаётся способом входа",
+  "breaks_rule": "Отвязка убирает номер из Supabase Auth",
+  "expected_failures": [
+    "T5.34"
+  ],
+  "replace": [
+    {
+      "from": "    update auth.users set phone = null, phone_confirmed_at = null where id = v_user;",
+      "to": "    -- КОНТРОЛЬНАЯ ОШИБКА: номер остаётся способом входа"
+    }
+  ]
+}

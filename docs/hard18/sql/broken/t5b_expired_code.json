@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: истёкший код принимается",
+  "breaks_rule": "Код действует только 10 минут",
+  "expected_failures": [
+    "T5.6"
+  ],
+  "replace": [
+    {
+      "from": "    elsif now() >= v_row.expires_at then\n      v_result := jsonb_build_object('status', 'expired');\n",
+      "to": "    -- КОНТРОЛЬНАЯ ОШИБКА: проверка срока удалена\n"
+    }
+  ]
+}

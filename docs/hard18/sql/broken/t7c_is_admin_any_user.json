@@ -1,0 +1,16 @@
+{
+  "test": 7,
+  "file": "005",
+  "title": "Контрольная ошибка: is_admin() возвращает true для любого пользователя с профилем",
+  "breaks_rule": "Админом считается только профиль с role = admin",
+  "expected_failures": [
+    "T7.6",
+    "T7.13"
+  ],
+  "replace": [
+    {
+      "from": "    where p.id = (select auth.uid()) and p.role = 'admin'\n",
+      "to": "    where p.id = (select auth.uid()) -- КОНТРОЛЬНАЯ ОШИБКА: роль не проверяется\n"
+    }
+  ]
+}

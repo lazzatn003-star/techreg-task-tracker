@@ -1,0 +1,19 @@
+{
+  "title": "бронь «сначала посмотреть, потом вставить», без ключа в базе",
+  "expected_failures": [
+    "U1",
+    "U2"
+  ],
+  "replace": [
+    {
+      "file": "log",
+      "from": "  updated_at timestamptz not null default now(),\n\n  constraint reminder_log_one_per_day primary key (user_id, sent_on)\n",
+      "to": "  updated_at timestamptz not null default now()\n"
+    },
+    {
+      "file": "rules",
+      "from": "  insert into public.reminder_log as l (user_id, sent_on, task_count, status)\n  values (p_user_id, p_sent_on, p_task_count, 'sending')\n  on conflict (user_id, sent_on) do update\n     set status = 'sending', task_count = excluded.task_count, error = null\n   where l.status = 'failed';",
+      "to": "  if exists (select 1 from public.reminder_log l\n             where l.user_id = p_user_id and l.sent_on = p_sent_on and l.status <> 'failed') then\n    return false;\n  end if;\n  delete from public.reminder_log l where l.user_id = p_user_id and l.sent_on = p_sent_on;\n  insert into public.reminder_log (user_id, sent_on, task_count, status)\n  values (p_user_id, p_sent_on, p_task_count, 'sending');"
+    }
+  ]
+}

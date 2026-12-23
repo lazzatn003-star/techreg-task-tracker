@@ -1,0 +1,11 @@
+{
+  "title": "Нет первичного ключа настроек: можно завести вторую строку",
+  "expected_failures": ["S2", "S3"],
+  "replace": [
+    {
+      "file": "settings",
+      "from": "  updated_at timestamptz not null default now(),\n\n  constraint reminder_settings_one_per_user primary key (user_id)\n);",
+      "to": "  updated_at timestamptz not null default now()\n);"
+    }
+  ]
+}

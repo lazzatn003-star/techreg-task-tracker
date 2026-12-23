@@ -1,0 +1,11 @@
+{
+  "title": "Открытая политика чтения: чужие настройки видны",
+  "expected_failures": ["S4"],
+  "replace": [
+    {
+      "file": "settings",
+      "from": "create policy \"reminder_settings_select_own\" on public.reminder_settings for select\n  to authenticated using ((select auth.uid()) = user_id);",
+      "to": "create policy \"reminder_settings_select_own\" on public.reminder_settings for select\n  to authenticated using (true);"
+    }
+  ]
+}

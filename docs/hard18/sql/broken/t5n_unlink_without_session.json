@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: отвязка без действующей сессии",
+  "breaks_rule": "Отвязать номер может только пользователь в действующей сессии",
+  "expected_failures": [
+    "T5.32"
+  ],
+  "replace": [
+    {
+      "from": "  if not whatsapp_private.session_active(v_session, v_user) then",
+      "to": "  if false then -- КОНТРОЛЬНАЯ ОШИБКА"
+    }
+  ]
+}

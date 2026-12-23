@@ -1,0 +1,14 @@
+{
+  "title": "запись можно начать с любого статуса",
+  "expected_failures": [
+    "F5",
+    "M1"
+  ],
+  "replace": [
+    {
+      "file": "rules",
+      "from": "    if new.status <> 'sending' then",
+      "to": "    if false then"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "test": 7,
+  "file": "005",
+  "title": "Контрольная ошибка: пользователю выданы insert и update на profiles и политика «свою строку можно менять»",
+  "breaks_rule": "Пользователь не может сделать себя админом",
+  "expected_failures": [
+    "T7.7",
+    "T7.8",
+    "T7.14"
+  ],
+  "replace": [
+    {
+      "from": "grant select on table public.profiles to authenticated;\n",
+      "to": "grant select, insert, update, delete on table public.profiles to authenticated; -- КОНТРОЛЬНАЯ ОШИБКА\ncreate policy \"profiles_write_own\" on public.profiles for all to authenticated\n  using ((select auth.uid()) = id) with check ((select auth.uid()) = id);\n"
+    }
+  ]
+}

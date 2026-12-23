@@ -1,0 +1,11 @@
+{
+  "title": "Нет триггера: отправленную строку можно переписать в failed и отправить снова",
+  "expected_failures": ["L6"],
+  "replace": [
+    {
+      "file": "log",
+      "from": "create trigger reminder_log_keep_sent\n  before update on public.reminder_log\n  for each row\n  execute function public.reminder_log_keep_sent();",
+      "to": "-- КОНТРОЛЬНАЯ ОШИБКА: триггер удалён"
+    }
+  ]
+}

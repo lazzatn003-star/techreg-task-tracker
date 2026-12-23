@@ -1,0 +1,13 @@
+{
+  "test": 4,
+  "file": "003",
+  "title": "Контрольная ошибка: код подтверждает любой адрес, а не тот, для которого выдан",
+  "breaks_rule": "Код подтверждает только предназначенный номер телефона или email",
+  "expected_failures": ["T4.4"],
+  "replace": [
+    {
+      "from": "     and c.channel = p_channel\n     and c.target = v_target\n",
+      "to": "     and c.channel = p_channel\n"
+    }
+  ]
+}

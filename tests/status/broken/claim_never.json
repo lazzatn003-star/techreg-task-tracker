@@ -1,0 +1,13 @@
+{
+  "title": "бронь всегда отвечает «нет»",
+  "expected_failures": [
+    "T1"
+  ],
+  "replace": [
+    {
+      "file": "rules",
+      "from": "  return v_rows = 1;",
+      "to": "  return false;"
+    }
+  ]
+}

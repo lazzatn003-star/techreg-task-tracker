@@ -1,0 +1,17 @@
+{
+  "title": "нет триггера разрешённых переходов",
+  "expected_failures": [
+    "M1",
+    "F4",
+    "F5",
+    "F7",
+    "K1"
+  ],
+  "replace": [
+    {
+      "file": "rules",
+      "from": "create trigger reminder_log_transitions\n  before insert or update on public.reminder_log\n  for each row\n  execute function public.reminder_log_check_transition();",
+      "to": ""
+    }
+  ]
+}

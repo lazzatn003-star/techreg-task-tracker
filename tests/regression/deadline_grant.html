@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Регрессия: UPDATE deadline</title></head>
+<body>
+<pre id="out">RUNNING</pre>
+<!-- Настоящий supabase-js (sha384 сверен с index.html) и настоящий cloud.js проекта -->
+<script src="/tests/regression/vendor/supabase.js"></script>
+<script src="/cloud.js"></script>
+<script type="module">
+// Регрессионный тест миграции 20261115160000_restore_update_deadline_grant.sql.
+//
+// Цепочка: TechRegCloud.updateTask (cloud.js) -> supabase-js -> ИМИТАЦИЯ PostgREST
+// (этот файл) -> настоящий PostgreSQL (PGlite) с миграциями проекта.
+// ИМИТАЦИЯ: окружение Supabase (роли, auth.uid()) — docs/hard18/sql/000_supabase_test_stub.sql;
+// HTTP-слой PostgREST — функция fetch ниже (403/401 для 42501, 400 для 22xxx/23xxx).
+// Адрес Supabase фиктивный, наружу запросы не уходят. Каждый набор — новая база в памяти.
+//
+// Набор R: база в состоянии рабочей (нет UPDATE на deadline) -> проблема воспроизводится
+//          -> миграция -> своя задача сохраняется, чужие защищены.
+// Набор N: новая база (миграция 1 + миграция 2) -> миграция ничего не добавляет.
+import { PGlite } from '/docs/hard18/vendor/pglite-0.5.13/dist/index.js';
+
+const A = '11111111-1111-4111-8111-111111111111';
+const B = '22222222-2222-4222-8222-222222222222';
+const TASK_A = 'aaaaaaaa-0000-4000-8000-00000000000a';
+const TASK_B = 'bbbbbbbb-0000-4000-8000-00000000000b';
+const BASE = 'https://test.supabase.local';
+const userA = { role: 'authenticated', sub: A };
+const userB = { role: 'authenticated', sub: B };
+const anon = { role: 'anon' };
+const EDIT = { title: 'Тест редактирования Supabase — успешно', priority: 'high', deadline: '2026-12-01', status: 'in_progress' };
+
+async function text(p) {
+  const r = await fetch(p, { cache: 'no-store' });
+  if (!r.ok) throw new Error('Не найден ' + p + ' (HTTP ' + r.status + ')');
+  return (await r.text()).replace(/\r\n/g, '\n');
+}
+const STUB = await text('/docs/hard18/sql/000_supabase_test_stub.sql');
+const MIGRATION_1 = await text('/supabase/migrations/20261115120000_create_tasks.sql');
+// Контрольный запуск (?control=no_fix): миграция 2 НЕ применяется — проверки
+// исправления обязаны дать FAIL, иначе тест ничего не доказывает.
+const CONTROL = new URLSearchParams(location.search).get('control') === 'no_fix';
+const MIGRATION_2 = CONTROL ? 'select 1; -- контрольный запуск: исправление не применяется'
+  : await text('/supabase/migrations/20261115160000_restore_update_deadline_grant.sql');
+const PROD_CHECK = await text('/tests/regression/prod_check.sql');
+// Состояние рабочей базы по prod_check.sql (FAIL только для deadline)
+const PROD_STATE = 'revoke update (deadline) on table public.tasks from authenticated;';
+
+let db = null;
+let pgVersion = null;
+let who = null; // чей JWT «пришёл» в запросе (имитация)
+async function asRole(r) {
+  if (!r) { await db.exec("reset role; select set_config('request.jwt.claims', '', false);"); return; }
+  const claims = JSON.stringify(r.sub ? { sub: r.sub, role: r.role } : { role: r.role });
+  await db.exec("reset role; select set_config('request.jwt.claims', '" + claims + "', false); set role " + r.role + ';');
+}
+
+// ---- ИМИТАЦИЯ PostgREST: PATCH/GET /rest/v1/tasks, фильтр id=eq. ----
+const COLS = 'id, title, priority, deadline, status, created_at';
+let last = null;
+const realFetch = window.fetch.bind(window);
+window.fetch = async function (input, init) {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  if (url.host !== 'test.supabase.local') return realFetch(input, init);
+  const method = (init && init.method) || 'GET';
+  const reply = (status, body) => {
+    last = Object.assign({ status }, Array.isArray(body) ? { rows: body.length } : body);
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  };
+  const f = url.searchParams.get('id');
+  const id = f && f.startsWith('eq.') ? f.slice(3) : null;
+  try {
+    await asRole(who);
+    let res;
+    if (method === 'PATCH') {
+      const body = JSON.parse(init.body);
+      const keys = Object.keys(body).filter(k => /^[a-z_]+$/.test(k)); // как PostgREST: любые столбцы из тела
+      res = await db.query('update public.tasks set ' + keys.map((k, i) => k + ' = $' + (i + 1)).join(', ') +
+        (id ? ' where id = $' + (keys.length + 1) : '') + ' returning ' + COLS,
+        keys.map(k => body[k]).concat(id ? [id] : []));
+    } else {
+      res = await db.query('select ' + COLS + ' from public.tasks' + (id ? ' where id = $1' : ''), id ? [id] : []);
+    }
+    await asRole(null);
+    return reply(200, res.rows);
+  } catch (e) {
+    await asRole(null);
+    const st = e.code === '42501' ? (who && who.role === 'anon' ? 401 : 403) : (/^2[23]/.test(e.code) ? 400 : 500);
+    return reply(st, { code: e.code, message: e.message });
+  }
+};
+
+// PATCH в обход приложения — как запрос curl с publishable key и своим JWT
+async function rawPatch(as, id, body) {
+  who = as;
+  const res = await fetch(BASE + '/rest/v1/tasks?' + (id ? 'id=eq.' + id + '&' : '') + 'select=id', {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' }, body: JSON.stringify(body) });
+  return { status: res.status, body: await res.json() };
+}
+async function appUpdate(as, id, fields) { who = as; return TechRegCloud.updateTask(id, fields); }
+async function row(id) {
+  await asRole(null);
+  return (await db.query("select user_id, title, priority, to_char(deadline, 'YYYY-MM-DD') deadline, status, updated_at > created_at touched from public.tasks where id = $1", [id])).rows[0];
+}
+async function prodCheckFails() {
+  await asRole(null);
+  return (await db.query(PROD_CHECK)).rows.filter(r => r['итог'] !== 'PASS').map(r => r['проверка']);
+}
+// Все права anon/authenticated на tasks: на таблицу и на столбцы
+async function acl() {
+  await asRole(null);
+  const t = await db.query(`select 'table:' || grantee || ':' || privilege_type p from information_schema.table_privileges
+    where table_schema = 'public' and table_name = 'tasks' and grantee in ('anon', 'authenticated')`);
+  const c = await db.query(`select 'column:' || grantee || ':' || privilege_type || ':' || column_name p from information_schema.column_privileges
+    where table_schema = 'public' and table_name = 'tasks' and grantee in ('anon', 'authenticated')`);
+  return t.rows.concat(c.rows).map(x => x.p).sort();
+}
+async function freshDb(prodState) {
+  db = new PGlite(); await db.waitReady;
+  pgVersion = pgVersion || (await db.query('select version() v')).rows[0].v;
+  await db.exec(STUB);
+  await db.exec(MIGRATION_1);
+  await db.query('insert into auth.users (id, email, email_confirmed_at) values ($1, $2, now()), ($3, $4, now())', [A, 'a@test.local', B, 'b@test.local']);
+  await db.query(`insert into public.tasks (id, user_id, title, priority, status, created_at, updated_at) values
+    ($1, $2, 'Тестирование Supabase', 'medium', 'todo', now() - interval '1 hour', now() - interval '1 hour'),
+    ($3, $4, 'Задача пользователя B', 'low', 'todo', now() - interval '1 hour', now() - interval '1 hour')`, [TASK_A, A, TASK_B, B]);
+  if (prodState) await db.exec(PROD_STATE);
+}
+async function applyMigration2() {
+  await asRole(null);
+  try { await db.exec(MIGRATION_2); return null; } catch (e) { return e.message; }
+}
+
+const cases = [];
+const check = (id, name, pass, detail) => cases.push({ id, name, pass: Boolean(pass),
+  detail: detail === undefined ? '' : (typeof detail === 'string' ? detail : JSON.stringify(detail)) });
+
+if (!TechRegCloud.init({ supabaseUrl: BASE, supabasePublishableKey: 'sb_publishable_TEST_ONLY' })) {
+  throw new Error(TechRegCloud.getUnavailableReason());
+}
+
+try {
+  // ===== Набор R: состояние рабочей базы =====
+  await freshDb(true);
+  let fails = await prodCheckFails();
+  check('R01', 'До миграции: prod_check.sql даёт FAIL только для UPDATE столбца deadline (как в рабочей базе)',
+    fails.length === 1 && fails[0] === 'authenticated: UPDATE столбца deadline', fails);
+
+  let r = await appUpdate(userA, TASK_A, EDIT);
+  let st = await row(TASK_A);
+  check('R02', 'До миграции (воспроизведение): правка своей задачи в форме отклонена — 403 / 42501 / «Нет доступа», строка не изменена',
+    r.error && r.error.message === 'Нет доступа к этой задаче.' && last.status === 403 && last.code === '42501' &&
+    !st.touched && st.title === 'Тестирование Supabase', { last, st });
+
+  r = await appUpdate(userA, TASK_A, { status: 'done' });
+  st = await row(TASK_A);
+  check('R03', 'До миграции: смена только статуса работает (ошибка видна только в форме редактирования)',
+    !r.error && st.status === 'done' && st.title === 'Тестирование Supabase', { last, st });
+  await db.query("update public.tasks set status = 'todo', updated_at = created_at where id = $1", [TASK_A]);
+
+  const aclBefore = await acl();
+  const err = await applyMigration2();
+  const aclAfter = await acl();
+  const added = aclAfter.filter(x => !aclBefore.includes(x));
+  const removed = aclBefore.filter(x => !aclAfter.includes(x));
+  check('R04', 'Миграция применилась без ошибок (встроенные проверки прошли)', err === null, err || '');
+  check('R05', 'Права изменились ровно на одно: UPDATE столбца deadline для authenticated',
+    added.length === 1 && added[0] === 'column:authenticated:UPDATE:deadline' && removed.length === 0, { added, removed });
+  fails = await prodCheckFails();
+  check('R06', 'После миграции: prod_check.sql — все проверки PASS', fails.length === 0, fails);
+  const rls = (await db.query("select relrowsecurity from pg_class where oid = 'public.tasks'::regclass")).rows[0].relrowsecurity;
+  check('R07', 'RLS для tasks включён', rls === true, String(rls));
+
+  r = await appUpdate(userA, TASK_A, EDIT);
+  st = await row(TASK_A);
+  check('R08', 'После миграции: правка своей задачи в форме — 200, все 4 поля сохранены в базе',
+    !r.error && last.status === 200 && st.title === EDIT.title && st.priority === 'high' &&
+    st.deadline === '2026-12-01' && st.status === 'in_progress' && st.touched, { last, st });
+  r = await appUpdate(userA, TASK_A, Object.assign({}, EDIT, { deadline: '' }));
+  st = await row(TASK_A);
+  check('R09', 'Очистка срока сохраняется (deadline = null)', !r.error && st.deadline === null, st);
+  const aSnap = await row(TASK_A);
+  const bBefore = await row(TASK_B);
+
+  r = await appUpdate(userA, TASK_B, EDIT);
+  check('R10', 'A не может изменить задачу B через приложение (0 строк, «не найдена»)',
+    r.error && r.error.kind === 'not_found' && last.status === 200 && last.rows === 0, { error: r.error, last });
+  let res = await rawPatch(userA, TASK_B, { deadline: '2030-01-01' });
+  check('R11', 'A не может изменить срок задачи B прямым PATCH (200, 0 строк)', res.status === 200 && res.body.length === 0, res);
+  res = await rawPatch(userA, null, { deadline: '2030-01-01' });
+  check('R12', 'PATCH срока без фильтра id затрагивает только задачи A',
+    res.status === 200 && res.body.length === 1 && res.body[0].id === TASK_A, res);
+  await db.query('update public.tasks set deadline = null where id = $1', [TASK_A]); // вернуть снимок A
+  res = await rawPatch(userA, TASK_A, { user_id: B });
+  check('R13', 'Передать свою задачу B (сменить user_id) нельзя (403, 42501)', res.status === 403 && res.body.code === '42501', res);
+  res = await rawPatch(userA, TASK_A, { created_at: '2000-01-01T00:00:00Z' });
+  check('R14', 'Изменить created_at нельзя (403, 42501)', res.status === 403 && res.body.code === '42501', res);
+  res = await rawPatch(userA, TASK_A, { local_id: 'x' });
+  check('R15', 'Изменить local_id нельзя (403, 42501)', res.status === 403 && res.body.code === '42501', res);
+  res = await rawPatch(anon, TASK_A, { deadline: '2030-01-01' });
+  check('R16', 'Без входа изменить срок нельзя (401, 42501)', res.status === 401 && res.body.code === '42501', res);
+  res = await rawPatch(userB, TASK_A, { deadline: '2030-01-01' });
+  check('R17', 'B не может изменить срок задачи A прямым PATCH (200, 0 строк)', res.status === 200 && res.body.length === 0, res);
+  const bAfterAttacks = await row(TASK_B);
+  check('R18', 'Задача B не изменилась после попыток A', JSON.stringify(bBefore) === JSON.stringify(bAfterAttacks), { bBefore, bAfterAttacks });
+  st = await row(TASK_A);
+  check('R19', 'Задача A осталась у A и не изменена попытками B и anon', st.user_id === A && JSON.stringify(st) === JSON.stringify(aSnap), { aSnap, st });
+
+  r = await appUpdate(userB, TASK_B, { title: 'B правит своё', priority: 'low', deadline: '2026-12-31', status: 'done' });
+  st = await row(TASK_B);
+  check('R20', 'B может редактировать свою задачу (все 4 поля)', !r.error && st.deadline === '2026-12-31' && st.user_id === B, st);
+
+  const err2 = await applyMigration2();
+  check('R21', 'Повторный запуск миграции безопасен (без ошибок, права не изменились)',
+    err2 === null && JSON.stringify(await acl()) === JSON.stringify(aclAfter), err2 || '');
+  await db.close();
+
+  // ===== Набор N: новая база (миграции 1 и 2 подряд) =====
+  await freshDb(false);
+  const aclFresh = await acl();
+  const errN = await applyMigration2();
+  check('N01', 'Новая база: миграция применяется без ошибок', errN === null, errN || '');
+  check('N02', 'Новая база: миграция не добавляет и не убирает права (право уже выдано миграцией 1)',
+    JSON.stringify(await acl()) === JSON.stringify(aclFresh), { aclFresh });
+  check('N03', 'Новая база: права совпадают с базой R после исправления', JSON.stringify(aclFresh) === JSON.stringify(aclAfter),
+    { onlyFresh: aclFresh.filter(x => !aclAfter.includes(x)), onlyR: aclAfter.filter(x => !aclFresh.includes(x)) });
+  fails = await prodCheckFails();
+  check('N04', 'Новая база: prod_check.sql — все проверки PASS', fails.length === 0, fails);
+  await db.close();
+
+  // ===== Набор G: миграция не скрывает другие отклонения =====
+  await freshDb(false);
+  await asRole(null);
+  await db.exec('grant update (user_id) on table public.tasks to authenticated;');
+  const errG = await applyMigration2();
+  check('G01', 'Если есть лишнее право (UPDATE user_id), миграция прерывается с понятной ошибкой',
+    errG !== null && /user_id/.test(errG), errG || 'миграция прошла — ОШИБКА');
+  await db.close();
+
+  await freshDb(false);
+  await asRole(null);
+  await db.exec('alter table public.tasks disable row level security;');
+  const errG2 = await applyMigration2();
+  check('G02', 'Если RLS выключен, миграция прерывается и RLS не «прикрывает»',
+    errG2 !== null && /RLS/.test(errG2), errG2 || 'миграция прошла — ОШИБКА');
+} catch (e) {
+  check('SETUP', 'Подготовка и запуск', false, String(e && e.message || e));
+}
+
+const out = {
+  control: CONTROL ? 'no_fix' : null,
+  finished_at: new Date().toISOString(),
+  postgres: pgVersion,
+  environment: 'PGlite 0.5.13 + имитация окружения Supabase (docs/hard18/sql/000_supabase_test_stub.sql) + имитация HTTP-слоя PostgREST; supabase-js ' +
+    (window.supabase && window.supabase.SupabaseClient ? 'загружен' : 'НЕ загружен') + ', cloud.js проекта',
+  total: cases.length, passed: cases.filter(c => c.pass).length,
+  failed: cases.filter(c => !c.pass).map(c => c.id), cases
+};
+document.getElementById('out').textContent = JSON.stringify(out, null, 2);
+await realFetch('/result', { method: 'POST', body: JSON.stringify(out) });
+</script>
+</body>
+</html>

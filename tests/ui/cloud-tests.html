@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>cloud audit</title></head>
+<body>
+<pre id="out">RUNNING</pre>
+<div id="frames"></div>
+<script src="harness.js"></script>
+<script>
+const results = [];
+function check(id, name, cond, detail) {
+  results.push({ id: id, name: name, pass: !!cond, detail: detail === undefined ? '' : String(detail) });
+  document.getElementById('out').textContent = 'PROGRESS ' + id;
+}
+const settle = (ms) => new Promise(r => setTimeout(r, ms || 40));
+const cfg = (url, key) => "window.TECHREG_CONFIG = { supabaseUrl: '" + url + "', supabasePublishableKey: '" + key + "' };";
+const VALID = cfg('https://abcd1234.supabase.co', 'sb_publishable_TESTKEY123');
+function jwt(role) { return 'eyJhbGciOiJIUzI1NiJ9.' + btoa(JSON.stringify({ role: role, iss: 'supabase' })).replace(/=+$/, '') + '.sig'; }
+const USER_A = { id: 'user-a', email: 'a@example.com' };
+const USER_B = { id: 'user-b', email: 'b@example.com' };
+function snapshot() {
+  const o = {};
+  Object.keys(localStorage).filter(k => k.indexOf('techreg-') === 0).sort().forEach(k => { o[k] = localStorage.getItem(k); });
+  return JSON.stringify(o);
+}
+const items = w => Array.from(w.document.querySelectorAll('#task-list > li.task-item'));
+const titles = w => items(w).map(i => (i.querySelector('.task-title') || i.querySelector('.edit-title')).textContent || i.querySelector('.edit-title').value);
+const $ = (w, id) => w.document.getElementById(id);
+function fire(el, type) { el.dispatchEvent(new el.ownerDocument.defaultView.Event(type, { bubbles: true })); }
+function addVia(w, title, prio, deadline) {
+  $(w, 'task-title').value = title; $(w, 'task-priority').value = prio || 'medium'; $(w, 'task-deadline').value = deadline || '';
+  $(w, 'task-form').requestSubmit();
+}
+function stats(w) { return ['stat-total', 'stat-done', 'stat-progress', 'stat-overdue'].map(id => $(w, id).textContent).join('/'); }
+async function cloudFrame(session) {
+  mockDb.session = session ? { user: session } : null;
+  const f = await makeFrame({ mock: true, patchProtocol: true, configCode: VALID });
+  await settle();
+  return f;
+}
+const GUEST = JSON.stringify([
+  { id: 'g1', title: 'Гостевая задача 1', priority: 'high', deadline: '2026-11-20', status: 'todo' },
+  { id: 'g2', title: 'Гостевая задача 2', priority: 'low', deadline: '', status: 'done' }
+]);
+
+async function run() {
+  // ---------- Настройки и защита от секретного ключа ----------
+  localStorage.clear(); resetMockDb();
+  // Настоящий config.js проекта проходит проверку и запускает клиент
+  let f = await makeFrame({ mock: true, patchProtocol: true });
+  let w = f.contentWindow;
+  await settle();
+  check('C00', 'Настоящий config.js: ключ publishable, адрес https, клиент создан с этими значениями',
+    w.TechRegCloud._checkConfig(w.TECHREG_CONFIG) === '' && mockDb.createClientCalls.length === 1 &&
+    mockDb.createClientCalls[0].url === 'https://gxqpululgxyvisccxilp.supabase.co' &&
+    mockDb.createClientCalls[0].key.indexOf('sb_publishable_') === 0, JSON.stringify(mockDb.createClientCalls[0] && mockDb.createClientCalls[0].url));
+  f.remove(); resetMockDb();
+
+  f = await makeFrame({ mock: true, patchProtocol: true, configCode: cfg('', '') });
+  w = f.contentWindow;
+  check('C01', 'Пустой config.js: гостевой режим, форма входа скрыта, подсказка "не настроен", клиент не создаётся',
+    w.eval('mode') === 'guest' && $(w, 'auth-form').hidden && $(w, 'auth-hint').textContent.indexOf('не настроен') !== -1 && mockDb.createClientCalls.length === 0,
+    $(w, 'auth-hint').textContent);
+  f.remove();
+
+  const badKeys = [
+    ['C02', 'sb_secret_ключ отклоняется', cfg('https://abcd1234.supabase.co', 'sb_secret_ABC'), 'СЕКРЕТНЫЙ'],
+    ['C03', 'JWT с ролью service_role отклоняется', cfg('https://abcd1234.supabase.co', jwt('service_role')), 'service_role'],
+    ['C04', 'Неизвестный ключ отклоняется', cfg('https://abcd1234.supabase.co', 'random-key'), 'неизвестный'],
+    ['C05', 'Project URL без https отклоняется', cfg('http://abcd1234.supabase.co', 'sb_publishable_X'), 'https://']
+  ];
+  for (const k of badKeys) {
+    resetMockDb();
+    f = await makeFrame({ mock: true, patchProtocol: true, configCode: k[2] }); w = f.contentWindow;
+    check(k[0], k[1] + ': гостевой режим, клиент Supabase не создан, предупреждение',
+      w.eval('mode') === 'guest' && mockDb.createClientCalls.length === 0 && $(w, 'auth-hint').textContent.indexOf(k[3]) !== -1,
+      $(w, 'auth-hint').textContent);
+    f.remove();
+  }
+  resetMockDb();
+  f = await makeFrame({ mock: true, patchProtocol: true, configCode: cfg('https://abcd1234.supabase.co', jwt('anon')) }); await settle(); w = f.contentWindow;
+  check('C06', 'Устаревший anon JWT-ключ принимается', mockDb.createClientCalls.length === 1 && w.eval('mode') === 'guest' && !$(w, 'auth-form').hidden);
+  f.remove();
+
+  resetMockDb();
+  f = await makeFrame({ mock: true, patchProtocol: false, configCode: VALID }); w = f.contentWindow;
+  check('C07', 'Страница открыта не по http(s) (файл): вход недоступен, гостевой режим', w.eval('mode') === 'guest' && $(w, 'auth-hint').textContent.indexOf('http') !== -1 && mockDb.createClientCalls.length === 0, $(w, 'auth-hint').textContent);
+  f.remove();
+
+  // ---------- Гостевой режим при настроенном Supabase ----------
+  localStorage.clear(); localStorage.setItem(KEY, GUEST); resetMockDb();
+  f = await cloudFrame(null); w = f.contentWindow;
+  check('C08', 'Настроен, без входа: гостевой режим, гостевые задачи видны, форма входа показана',
+    w.eval('mode') === 'guest' && items(w).length === 2 && !$(w, 'auth-form').hidden && $(w, 'auth-user').hidden && $(w, 'auth-mode').textContent === 'Гостевой режим');
+  check('C09', 'Клиент создан только с URL и publishable key, сессия хранится SDK',
+    mockDb.createClientCalls[0].key === 'sb_publishable_TESTKEY123' && mockDb.createClientCalls[0].options.auth.persistSession === true && mockDb.createClientCalls[0].options.auth.detectSessionInUrl === true);
+  addVia(w, 'Гостевая 3', 'low', '');
+  check('C10', 'Гостевое добавление работает как раньше (сразу, в localStorage)', JSON.parse(localStorage.getItem(KEY)).length === 3 && items(w).length === 3 && mockDb.log.length === 0);
+
+  // ---------- Magic Link ----------
+  $(w, 'auth-email').value = '  a@example.com ';
+  $(w, 'auth-form').requestSubmit();
+  check('C11', 'Отправка ссылки: кнопка блокируется на время запроса', $(w, 'auth-submit').disabled && $(w, 'auth-submit').textContent === 'Отправка…');
+  await settle();
+  const otp = mockDb.otpCalls[0];
+  check('C12', 'signInWithOtp: email без пробелов, адрес возврата — сайт, создание пользователя разрешено',
+    otp && otp.email === 'a@example.com' && otp.options.emailRedirectTo === 'https://techreg-task-tracker.vercel.app/' && otp.options.shouldCreateUser === true, JSON.stringify(otp));
+  check('C13', 'После отправки: сообщение и запрет повторной отправки на 60 с',
+    !$(w, 'notice').hidden && $(w, 'notice-text').textContent.indexOf('a@example.com') !== -1 && $(w, 'auth-submit').disabled && /Повторно через \d+ с/.test($(w, 'auth-submit').textContent),
+    $(w, 'auth-submit').textContent);
+  f.remove();
+
+  resetMockDb(); localStorage.setItem(KEY, GUEST);
+  f = await cloudFrame(null); w = f.contentWindow;
+  mockDb.failNext = { status: 429, code: 'over_email_send_rate_limit', message: 'email rate limit exceeded' };
+  $(w, 'auth-email').value = 'a@example.com'; $(w, 'auth-form').requestSubmit(); await settle();
+  check('C14', 'Ошибка отправки (лимит писем): сообщение на русском, кнопка снова доступна',
+    $(w, 'notice-text').textContent.indexOf('Слишком много запросов') !== -1 && !$(w, 'auth-submit').disabled, $(w, 'notice-text').textContent);
+  f.remove();
+
+  // ---------- Вход: режим «Аккаунт» ----------
+  localStorage.clear(); localStorage.setItem(KEY, GUEST); localStorage.setItem('techreg-tasks-backup-old', 'raw');
+  const guestSnap = snapshot();
+  resetMockDb();
+  mockDb.rows.push(
+    { id: 'a1', user_id: 'user-a', title: 'Облачная A1', priority: 'high', deadline: '2026-11-01', status: 'todo', local_id: null, created_at: '2026-11-10T00:00:00Z' },
+    { id: 'a2', user_id: 'user-a', title: 'Облачная A2', priority: 'low', deadline: null, status: 'in_progress', local_id: null, created_at: '2026-11-11T00:00:00Z' },
+    { id: 'b1', user_id: 'user-b', title: 'Чужая B1', priority: 'medium', deadline: null, status: 'todo', local_id: null, created_at: '2026-11-12T00:00:00Z' }
+  );
+  f = await cloudFrame(USER_A); w = f.contentWindow;
+  check('C15', 'Сессия есть: режим «Аккаунт», email показан, форма входа скрыта',
+    w.eval('mode') === 'cloud' && $(w, 'auth-user-email').textContent === 'a@example.com' && $(w, 'auth-form').hidden && !$(w, 'auth-user').hidden);
+  check('C16', 'RLS: видны только свои задачи (A1, A2), новые сверху; гостевые не смешиваются',
+    JSON.stringify(titles(w)) === JSON.stringify(['Облачная A2', 'Облачная A1']), JSON.stringify(titles(w)));
+  check('C17', 'null-срок из базы показывается как "без срока", просрочка и статистика считаются',
+    items(w)[0].querySelector('.task-meta').textContent.indexOf('без срока') !== -1 && items(w)[1].classList.contains('overdue') && stats(w) === '2/0/1/1', stats(w));
+  check('C18', 'Подсказка: гостевые задачи не перенесены автоматически (количество указано, перенос — только по кнопке)',
+    $(w, 'auth-hint').textContent.indexOf('Гостевых задач в этом браузере: 2.') !== -1 && $(w, 'auth-hint').textContent.indexOf('Их можно перенести') !== -1 &&
+    !$(w, 'auth-import').hidden && mockDb.rpcCalls.length === 0, $(w, 'auth-hint').textContent);
+
+  // Создание: интерфейс меняется только после ответа сервера
+  mockDb.hold = true;
+  addVia(w, '  Новая облачная <b>x</b> ', 'high', '2026-12-01');
+  await settle();
+  check('C19', 'Создание: до ответа сервера задачи нет в списке, кнопка заблокирована, текст в форме сохранён',
+    items(w).length === 2 && $(w, 'task-form').querySelector('button[type=submit]').disabled && $(w, 'task-title').value === '  Новая облачная <b>x</b> ');
+  releaseHeld(); await settle();
+  const created = mockDb.rows.find(r => r.title === 'Новая облачная <b>x</b>');
+  check('C20', 'Создание: после ответа задача появилась сверху, в базе с user_id A, форма очищена',
+    created && created.user_id === 'user-a' && created.deadline === '2026-12-01' && created.status === 'todo' && titles(w)[0] === 'Новая облачная <b>x</b>' && $(w, 'task-title').value === '' && !$(w, 'task-form').querySelector('button[type=submit]').disabled);
+  check('C21', 'XSS: HTML в облачном названии выводится как текст', items(w)[0].querySelector('b') === null);
+  addVia(w, 'Без срока', 'low', ''); await settle();
+  check('C22', 'Пустой срок сохраняется в базе как null', mockDb.rows.find(r => r.title === 'Без срока').deadline === null);
+
+  // Ошибка создания
+  mockDb.failNext = { message: 'TypeError: Failed to fetch' };
+  addVia(w, 'Не сохранится', 'medium', ''); await settle();
+  check('C23', 'Сбой сети при создании: задачи нет, введённый текст остался, понятное сообщение',
+    titles(w).indexOf('Не сохранится') === -1 && $(w, 'task-title').value === 'Не сохранится' && $(w, 'notice-text').textContent.indexOf('Нет связи с сервером') !== -1, $(w, 'notice-text').textContent);
+  $(w, 'task-title').value = '';
+
+  // Галочка
+  const idx = n => titles(w).indexOf(n);
+  mockDb.hold = true;
+  let cb = items(w)[idx('Облачная A1')].querySelector('.task-checkbox');
+  cb.click(); await settle();
+  cb = items(w)[idx('Облачная A1')].querySelector('.task-checkbox');
+  check('C24', 'Галочка: до ответа сервера галочка не стоит и заблокирована, задача помечена как ожидающая',
+    cb.checked === false && cb.disabled && items(w)[idx('Облачная A1')].classList.contains('pending'));
+  releaseHeld(); await settle();
+  check('C25', 'Галочка: после ответа задача "Готово" в интерфейсе и в базе, сообщение об ошибке убрано',
+    items(w)[idx('Облачная A1')].classList.contains('done') && mockDb.rows.find(r => r.id === 'a1').status === 'done' && $(w, 'notice').hidden);
+
+  // Статус: ошибка
+  mockDb.failNext = { code: 'PGRST301', status: 401, message: 'JWT expired' };
+  let sel = items(w)[idx('Облачная A2')].querySelector('.task-status-select');
+  sel.value = 'done'; fire(sel, 'change'); await settle();
+  check('C26', 'Ошибка смены статуса (сессия истекла): статус прежний, сообщение о сессии',
+    items(w)[idx('Облачная A2')].querySelector('.task-status-select').value === 'in_progress' && mockDb.rows.find(r => r.id === 'a2').status === 'in_progress' && $(w, 'notice-text').textContent.indexOf('Сессия истекла') !== -1);
+  sel = items(w)[idx('Облачная A2')].querySelector('.task-status-select');
+  sel.value = 'done'; fire(sel, 'change'); await settle();
+  check('C27', 'Повторная смена статуса успешна', mockDb.rows.find(r => r.id === 'a2').status === 'done' && items(w)[idx('Облачная A2')].querySelector('.task-status-select').value === 'done');
+
+  // Редактирование
+  items(w)[idx('Облачная A2')].querySelector('.task-edit').click();
+  let ed = w.document.querySelector('.edit-form');
+  check('C28', 'Поле названия при редактировании ограничено 1000 символами', w.document.querySelector('.edit-title').maxLength === 1000 && $(w, 'task-title').maxLength === 1000);
+  w.document.querySelector('.edit-title').value = 'A2 изменена'; fire(w.document.querySelector('.edit-title'), 'input');
+  const dl = w.document.querySelector('.edit-deadline'); dl.value = '2026-12-31'; fire(dl, 'change');
+  mockDb.failNext = { code: '23514', message: 'violates check constraint' };
+  ed.requestSubmit(); await settle();
+  check('C29', 'Ошибка сохранения правок: форма открыта, введённое на месте, база не изменилась',
+    w.document.querySelector('.edit-title') && w.document.querySelector('.edit-title').value === 'A2 изменена' && mockDb.rows.find(r => r.id === 'a2').title === 'Облачная A2' && $(w, 'notice-text').textContent.indexOf('не прошли проверку') !== -1);
+  mockDb.hold = true;
+  w.document.querySelector('.edit-form').requestSubmit(); await settle();
+  check('C30', 'Сохранение правок: до ответа форма открыта, кнопка "Сохранение…" заблокирована',
+    w.document.querySelector('.edit-form') && w.document.querySelector('.edit-form button[type=submit]').disabled && w.document.querySelector('.edit-form button[type=submit]').textContent === 'Сохранение…');
+  w.document.querySelector('.edit-form').requestSubmit(); // повторная отправка должна игнорироваться
+  releaseHeld(); await settle();
+  const a2 = mockDb.rows.find(r => r.id === 'a2');
+  check('C31', 'Сохранение правок: после ответа форма закрыта, данные в интерфейсе и в базе, один запрос',
+    !w.document.querySelector('.edit-form') && titles(w).indexOf('A2 изменена') !== -1 && a2.title === 'A2 изменена' && a2.deadline === '2026-12-31' && mockDb.log.filter(x => x === 'update').length === 5,
+    'updates=' + mockDb.log.filter(x => x === 'update').length);
+
+  // Удаление
+  w.__confirmAnswer = false;
+  items(w)[idx('Без срока')].querySelector('.task-delete').click(); await settle();
+  check('C32', 'Удаление: "Отмена" в подтверждении — запрос не отправлен', mockDb.log.filter(x => x === 'delete').length === 0 && idx('Без срока') !== -1);
+  w.__confirmAnswer = true; mockDb.hold = true;
+  items(w)[idx('Без срока')].querySelector('.task-delete').click(); await settle();
+  check('C33', 'Удаление: до ответа сервера задача на месте и заблокирована', idx('Без срока') !== -1 && items(w)[idx('Без срока')].querySelector('.task-delete').disabled);
+  releaseHeld(); await settle();
+  check('C34', 'Удаление: после ответа задачи нет ни в списке, ни в базе', idx('Без срока') === -1 && !mockDb.rows.some(r => r.title === 'Без срока'));
+
+  // Задача удалена «на другом устройстве»
+  mockDb.rows = mockDb.rows.filter(r => r.id !== 'a1');
+  items(w)[idx('Облачная A1')].querySelector('.task-checkbox').click(); await settle();
+  check('C35', 'Задача удалена в другом месте: изменение не создаёт её заново, задача убрана, сообщение',
+    idx('Облачная A1') === -1 && !mockDb.rows.some(r => r.id === 'a1') && $(w, 'notice').classList.contains('notice-info'), $(w, 'notice-text').textContent);
+
+  // RLS: чужая задача
+  const foreign = await w.TechRegCloud.updateTask('b1', { title: 'взлом' });
+  const foreignDel = await w.TechRegCloud.deleteTask('b1');
+  check('C36', 'RLS: изменить и удалить чужую задачу нельзя (0 строк), задача B не тронута',
+    foreign.error && foreign.error.kind === 'not_found' && foreignDel.error && mockDb.rows.find(r => r.id === 'b1').title === 'Чужая B1');
+  const sneaky = await w.TechRegCloud.updateTask(items(w)[0].dataset.x || mockDb.rows.find(r => r.user_id === 'user-a').id, { user_id: 'user-b' });
+  check('C37', 'Нельзя передать задачу другому пользователю: user_id приложение не отправляет', !sneaky.error && mockDb.rows.filter(r => r.user_id === 'user-b').length === 1);
+
+  // Обновление при возвращении на вкладку
+  mockDb.rows.push({ id: 'a9', user_id: 'user-a', title: 'С другого устройства', priority: 'low', deadline: null, status: 'todo', local_id: null, created_at: '2026-11-20T00:00:00Z' });
+  w.eval('lastCloudLoadAt = 0');
+  w.dispatchEvent(new w.Event('focus')); await settle();
+  check('C38', 'Возвращение на вкладку: задачи перезагружаются с сервера', titles(w)[0] === 'С другого устройства', JSON.stringify(titles(w)));
+
+  // storage-событие из гостевой вкладки не влияет на режим «Аккаунт»
+  const before = JSON.stringify(titles(w));
+  w.dispatchEvent(new w.StorageEvent('storage', { key: KEY, newValue: GUEST }));
+  check('C39', 'Изменение гостевых задач в другой вкладке не попадает в список аккаунта', JSON.stringify(titles(w)) === before);
+
+  check('C40', 'Ни одного вызова переноса (rpc import_local_tasks)', mockDb.rpcCalls.length === 0);
+  check('C41', 'localStorage с гостевыми задачами и резервными копиями не изменился за всю работу в аккаунте', snapshot() === guestSnap);
+
+  // Выход
+  mockDb.hold = true;
+  $(w, 'auth-logout').click(); await settle();
+  check('C42', 'Выход: кнопка блокируется на время запроса', $(w, 'auth-logout').disabled);
+  releaseHeld(); await settle(80);
+  check('C43', 'После выхода: гостевой режим, видны гостевые задачи этого браузера, сообщение',
+    w.eval('mode') === 'guest' && JSON.stringify(titles(w)) === JSON.stringify(['Гостевая задача 1', 'Гостевая задача 2']) && !$(w, 'auth-form').hidden && $(w, 'notice-text').textContent.indexOf('Вы вышли') !== -1);
+  check('C44', 'После выхода localStorage тот же, данные аккаунта в него не попали', snapshot() === guestSnap && localStorage.getItem(KEY).indexOf('Облачная') === -1);
+
+  // Вход по ссылке в открытой вкладке
+  mockSignIn(USER_A); await settle(80);
+  check('C45', 'Вход по ссылке (SIGNED_IN): вкладка переходит в режим «Аккаунт» и загружает задачи', w.eval('mode') === 'cloud' && titles(w).indexOf('A2 изменена') !== -1);
+
+  // Ответ сервера для прежнего пользователя не применяется
+  mockDb.hold = true;
+  addVia(w, 'Устаревший ответ', 'low', ''); await settle();
+  mockSessionEnded(); await settle();
+  releaseHeld(); await settle(80);
+  check('C46', 'Сеанс завершён во время запроса: сообщение, гостевой режим, ответ не попал в гостевой список и localStorage',
+    w.eval('mode') === 'guest' && titles(w).indexOf('Устаревший ответ') === -1 && snapshot() === guestSnap && $(w, 'notice-text').textContent.indexOf('Сеанс входа завершён') !== -1,
+    $(w, 'notice-text').textContent);
+  check('C47', 'Нет JS-ошибок и необработанных промисов', w.__errors.length === 0, w.__errors.join(' | '));
+  f.remove();
+
+  // Ошибка загрузки списка
+  resetMockDb(); mockDb.failNext = { message: 'TypeError: Failed to fetch' };
+  f = await cloudFrame(USER_A); w = f.contentWindow;
+  check('C48', 'Сбой загрузки при входе: сообщение вместо пустого списка, добавление заблокировано',
+    $(w, 'empty-message').textContent.indexOf('Не удалось загрузить') !== -1 && $(w, 'stat-total').textContent === '0');
+  addVia(w, 'Нельзя', 'low', ''); await settle();
+  check('C49', 'Добавление при незагруженном списке: запрос не отправлен, текст в форме остался',
+    mockDb.log.filter(x => x === 'insert').length === 0 && $(w, 'task-title').value === 'Нельзя');
+  w.eval('lastCloudLoadAt = 0'); w.dispatchEvent(new w.Event('focus')); await settle();
+  check('C50', 'Повторная загрузка при возвращении на вкладку восстанавливает работу', w.eval('listState') === 'ready' && $(w, 'notice').hidden);
+  check('C51', 'Нет JS-ошибок', w.__errors.length === 0, w.__errors.join(' | '));
+  f.remove();
+
+  // Пользователь B видит только свои задачи
+  resetMockDb();
+  mockDb.rows.push({ id: 'b1', user_id: 'user-b', title: 'Задача B', priority: 'medium', deadline: null, status: 'todo', local_id: null, created_at: '2026-11-12T00:00:00Z' },
+                   { id: 'a1', user_id: 'user-a', title: 'Задача A', priority: 'medium', deadline: null, status: 'todo', local_id: null, created_at: '2026-11-13T00:00:00Z' });
+  f = await cloudFrame(USER_B); w = f.contentWindow;
+  check('C52', 'Пользователь B видит только задачу B', JSON.stringify(titles(w)) === '["Задача B"]');
+  f.remove();
+
+  // Режим проверки входа: гостевые задачи не мелькают
+  localStorage.setItem(KEY, GUEST); resetMockDb(); mockDb.session = { user: USER_A }; mockDb.hold = true;
+  f = await makeFrame({ mock: true, patchProtocol: true, configCode: VALID }); w = f.contentWindow;
+  check('C53', 'Во время проверки входа и загрузки гостевые задачи не показываются', items(w).length === 0 && $(w, 'empty-message').textContent === 'Загрузка задач…');
+  releaseHeld(); await settle();
+  f.remove();
+
+  // ---------- Истечение сессии и ошибки авторизации ----------
+  localStorage.clear(); localStorage.setItem(KEY, GUEST); resetMockDb();
+  localStorage.setItem('sb-mock-auth-token', '{"expired":true}'); mockDb.expireStoredSession = true;
+  f = await cloudFrame(null); w = f.contentWindow;
+  check('C54', 'Сессия была сохранена, но сервер её не принял: гостевой режим с объяснением «Сеанс входа истёк»',
+    w.eval('mode') === 'guest' && !$(w, 'notice').hidden && $(w, 'notice-text').textContent.indexOf('Сеанс входа истёк') !== -1,
+    w.eval('mode') + ' | ' + $(w, 'notice-text').textContent);
+  f.remove(); localStorage.removeItem('sb-mock-auth-token');
+
+  resetMockDb();
+  mockDb.rows.push({ id: 'a1', user_id: 'user-a', title: 'Задача A', priority: 'medium', deadline: null, status: 'todo', local_id: null, created_at: '2026-11-13T00:00:00Z' });
+  f = await cloudFrame(USER_A); w = f.contentWindow;
+  mockDb.failNext = { code: '42501', message: 'permission denied for table tasks', httpStatus: 401 };
+  w.updateTask('a1', { title: 'Новое', priority: 'medium', deadline: '', status: 'todo' }); await settle();
+  check('C55', 'Ответ 401 (нет действующей сессии) показывается как «Сессия истекла», а не «Нет доступа»',
+    $(w, 'notice-text').textContent.indexOf('Сессия истекла') !== -1, $(w, 'notice-text').textContent);
+  mockDb.failNext = { code: '42501', message: 'permission denied for table tasks', httpStatus: 403 };
+  w.updateTask('a1', { title: 'Новое', priority: 'medium', deadline: '', status: 'todo' }); await settle();
+  check('C56', 'Ответ 403/42501: «Нет доступа», исходная причина PostgreSQL записана в консоль для диагностики',
+    $(w, 'notice-text').textContent.indexOf('Нет доступа') !== -1 && w.__warns.some(x => x.indexOf('permission denied for table tasks') !== -1),
+    $(w, 'notice-text').textContent + ' | ' + w.__warns.join(' / '));
+  const shown = el => w.getComputedStyle(el).display !== 'none';
+  check('C57', 'Без таблицы периодов (миграция не применена): блок периодов и выбор периода действительно не видны, задачи работают',
+    !shown($(w, 'periods-section')) && !shown($(w, 'task-period-field')) && titles(w).length === 1 && w.__errors.length === 0,
+    'periods-section: ' + w.getComputedStyle($(w, 'periods-section')).display + ', task-period-field: ' + w.getComputedStyle($(w, 'task-period-field')).display + ' ' + w.__errors.join(' | '));
+  f.remove();
+
+  // ---------- Вход через Google ----------
+  resetMockDb(); localStorage.clear();
+  f = await cloudFrame(null); w = f.contentWindow;
+  const visible = el => w.getComputedStyle(el).display !== 'none';
+  check('C58', 'Google не настроен: кнопка «Войти через Google», поле «Период» и блок периодов в гостевом режиме не видны',
+    w.eval('mode') === 'guest' && !visible($(w, 'auth-google')) && !visible($(w, 'task-period-field')) && !visible($(w, 'periods-section')),
+    ['auth-google', 'task-period-field', 'periods-section'].map(id => id + ':' + w.getComputedStyle($(w, id)).display).join(', '));
+  f.remove();
+  resetMockDb();
+  f = await makeFrame({ mock: true, patchProtocol: true, configCode: VALID.replace(' };', ', googleAuthEnabled: true };') }); await settle(); w = f.contentWindow;
+  const gVisible = !$(w, 'auth-google').hidden;
+  $(w, 'auth-google').click(); await settle();
+  const oc = mockDb.oauthCalls[0] || {};
+  check('C59', 'Google настроен: кнопка видна, нажатие вызывает signInWithOAuth(provider: google) с адресом возврата',
+    gVisible && mockDb.oauthCalls.length === 1 && oc.provider === 'google' && oc.options && typeof oc.options.redirectTo === 'string',
+    JSON.stringify(mockDb.oauthCalls));
+  f.remove();
+
+  // ---------- Перенос гостевых задач (только по кнопке и после подтверждения) ----------
+  resetMockDb(); localStorage.clear(); localStorage.setItem(KEY, GUEST);
+  f = await cloudFrame(USER_A); w = f.contentWindow;
+  const guestBefore = snapshot();
+  check('C60', 'Кнопка переноса показывает число гостевых задач; без нажатия перенос не выполняется',
+    $(w, 'auth-import').textContent.indexOf('(2)') !== -1 && mockDb.rpcCalls.length === 0, $(w, 'auth-import').textContent);
+  w.__confirmAnswer = false; $(w, 'auth-import').click(); await settle();
+  check('C61', 'Отказ в подтверждении: перенос не выполняется', mockDb.rpcCalls.length === 0 && w.__confirms.length === 1);
+  w.__confirmAnswer = true;
+  mockDb.rpcResult = { data: { total: 2, inserted: 2, duplicates: 0, invalid: 0 }, error: null };
+  $(w, 'auth-import').click(); await settle(80);
+  const args = mockDb.rpcArgs[0] || {};
+  check('C62', 'Перенос: вызывается import_local_tasks со всеми гостевыми задачами, localStorage не меняется, итог показан',
+    mockDb.rpcCalls[0] === 'import_local_tasks' && Array.isArray(args.p_tasks) && args.p_tasks.map(t => t.id).join() === 'g1,g2' &&
+    snapshot() === guestBefore && $(w, 'notice-text').textContent.indexOf('Добавлено: 2') !== -1,
+    JSON.stringify(args) + ' | ' + $(w, 'notice-text').textContent);
+  mockDb.rpcResult = { data: { total: 2, inserted: 0, duplicates: 2, invalid: 0 }, error: null };
+  $(w, 'auth-import').click(); await settle(80);
+  check('C63', 'Повторный перенос: сервер сообщает «уже были в аккаунте», приложение показывает это без ошибки',
+    $(w, 'notice-text').textContent.indexOf('Уже были в аккаунте: 2') !== -1 && snapshot() === guestBefore, $(w, 'notice-text').textContent);
+  check('C64', 'Нет JS-ошибок в новых сценариях', w.__errors.length === 0, w.__errors.join(' | '));
+  f.remove();
+
+  // ---------- Привязка телефона (Supabase Auth, ИМИТАЦИЯ) ----------
+  resetMockDb(); localStorage.clear();
+  f = await cloudFrame(USER_A); w = f.contentWindow;
+  const vis = id => w.getComputedStyle($(w, id)).display !== 'none';
+  check('C65', 'Привязка телефона не включена в config.js: блок не виден', !vis('auth-phone'));
+  f.remove();
+
+  const PHONE_CFG = VALID.replace(' };', ', phoneLinkEnabled: true };');
+  resetMockDb(); mockDb.session = { user: Object.assign({}, USER_A) };
+  f = await makeFrame({ mock: true, patchProtocol: true, configCode: PHONE_CFG }); await settle(); w = f.contentWindow;
+  $(w, 'auth-phone-input').value = '+7 999 123-45-67';
+  $(w, 'auth-phone-send').click(); await settle(60);
+  check('C66', 'Без SMS-провайдера: понятное сообщение, номер не привязан, поле кода не показано',
+    vis('auth-phone') && $(w, 'notice-text').textContent.indexOf('не настроено') !== -1 &&
+    $(w, 'auth-phone-status').textContent === 'Телефон не привязан.' && !vis('auth-phone-code-row'),
+    $(w, 'notice-text').textContent + ' | ' + $(w, 'auth-phone-status').textContent);
+
+  mockDb.phoneProvider = true; mockDb.smsFails = true;
+  $(w, 'auth-phone-send').click(); await settle(60);
+  check('C74', 'Ошибка SMS-провайдера (Twilio, пробный аккаунт): показана исходная причина, номер не привязан',
+    $(w, 'notice-text').textContent.indexOf('SMS не отправлено провайдером') !== -1 &&
+    $(w, 'notice-text').textContent.indexOf('unverified') !== -1 && $(w, 'auth-phone-status').textContent === 'Телефон не привязан.',
+    $(w, 'notice-text').textContent);
+  mockDb.smsFails = false;
+  $(w, 'auth-phone-send').click(); await settle(60);
+  const call = mockDb.updateUserCalls[2] || {};
+  check('C67', 'Запрос кода: updateUser с номером в формате +7…; номер НЕ показан как привязанный до подтверждения',
+    call.phone === '+79991234567' && vis('auth-phone-code-row') && w.eval('currentUser.phone_confirmed_at') === undefined &&
+    $(w, 'auth-phone-status').textContent.indexOf('будет привязан только после подтверждения') !== -1,
+    JSON.stringify(call) + ' | ' + $(w, 'auth-phone-status').textContent);
+
+  $(w, 'auth-phone-code').value = '111111';
+  $(w, 'auth-phone-verify').click(); await settle(60);
+  check('C68', 'Неверный код: «Код неверный, истёк или уже использован», номер не привязан',
+    $(w, 'notice-text').textContent.indexOf('неверный, истёк или уже использован') !== -1 &&
+    $(w, 'auth-phone-status').textContent.indexOf('подтверждён и привязан') === -1, $(w, 'notice-text').textContent);
+
+  $(w, 'auth-phone-code').value = '246810';
+  $(w, 'auth-phone-verify').click(); await settle(60);
+  const vcall = mockDb.verifyOtpCalls[mockDb.verifyOtpCalls.length - 1] || {};
+  check('C69', 'Верный код: verifyOtp(type phone_change), номер подтверждён, user.id не изменился (та же запись)',
+    vcall.type === 'phone_change' && vcall.phone === '+79991234567' && w.eval('currentUser.id') === USER_A.id &&
+    $(w, 'auth-phone-status').textContent.indexOf('+79991234567 подтверждён и привязан') !== -1,
+    JSON.stringify(vcall) + ' | ' + w.eval('currentUser.id') + ' | ' + $(w, 'auth-phone-status').textContent);
+
+  const noFn = { error: { kind: 'нет функции verifyPhoneLink' } };
+  const reuse = w.TechRegCloud.verifyPhoneLink ? await w.TechRegCloud.verifyPhoneLink('+79991234567', '246810') : noFn;
+  check('C70', 'Повторное использование того же кода отклонено (otp)', reuse.error && reuse.error.kind === 'otp', JSON.stringify(reuse.error));
+
+  mockDb.phoneOtp = { phone: '+79990000000', token: '135790', used: false };
+  const otherNumber = w.TechRegCloud.verifyPhoneLink ? await w.TechRegCloud.verifyPhoneLink('+79991234567', '135790') : noFn;
+  check('C71', 'Код, выданный для другого номера, не подтверждает этот номер', otherNumber.error && otherNumber.error.kind === 'otp', JSON.stringify(otherNumber.error));
+  mockDb.phoneOtp = { phone: '+79991234567', token: '999000', used: false }; mockDb.verifyReturnsOtherUser = true;
+  try { w.eval('phonePending = "+79991234567"; renderPhoneLink();'); } catch (e) { /* старый код: функции нет */ }
+  $(w, 'auth-phone-code').value = '999000';
+  $(w, 'auth-phone-verify').click(); await settle(60);
+  check('C73', 'Если подтверждение вернуло другого пользователя, привязка отклонена, текущий пользователь не меняется',
+    w.eval('currentUser.id') === USER_A.id && $(w, 'notice-text').textContent.indexOf('другому аккаунту') !== -1,
+    w.eval('currentUser.id') + ' | ' + $(w, 'notice-text').textContent);
+  check('C72', 'Нет JS-ошибок в сценарии привязки телефона', w.__errors.length === 0, w.__errors.join(' | '));
+  f.remove();
+
+  // ---------- Привязка через WhatsApp (ИМИТАЦИЯ сервера: миграция 20261116120000 + webhook) ----------
+  resetMockDb(); localStorage.clear();
+  mockDb.session = { user: Object.assign({}, USER_A) };
+  f = await makeFrame({ mock: true, patchProtocol: true }); await settle(); w = f.contentWindow;
+  check('C75', 'Настоящий config.js (whatsappVerifyEnabled: false): блок WhatsApp скрыт, к серверу WhatsApp не обращается',
+    w.eval('mode') === 'cloud' && $(w, 'auth-wa').hidden && w.getComputedStyle($(w, 'auth-wa')).display === 'none' &&
+    mockDb.waRequests.length === 0 && mockDb.waReads === 0 && w.TECHREG_CONFIG.whatsappVerifyEnabled === false,
+    'mode ' + w.eval('mode') + ', запросов ' + mockDb.waRequests.length + ', чтений ' + mockDb.waReads);
+  f.remove();
+
+  resetMockDb(); mockDb.session = { user: Object.assign({}, USER_A) };
+  f = await makeFrame({ mock: true, patchProtocol: true, configCode: VALID.replace(' };', ", whatsappVerifyEnabled: true, whatsappNumber: 'abc' };") });
+  await settle(); w = f.contentWindow;
+  check('C86', 'Флаг включён, но номер WhatsApp в config.js некорректный: блок скрыт', $(w, 'auth-wa').hidden && mockDb.waReads === 0);
+  f.remove();
+
+  const WA_CFG = VALID.replace(' };', ", whatsappVerifyEnabled: true, whatsappNumber: '+1 415 523 8886' };");
+  // Сервер без миграции WhatsApp
+  resetMockDb(); localStorage.clear(); mockDb.session = { user: Object.assign({}, USER_A) };
+  f = await makeFrame({ mock: true, patchProtocol: true, configCode: WA_CFG }); await settle(60); w = f.contentWindow;
+  const waVisible0 = !$(w, 'auth-wa').hidden;
+  $(w, 'auth-wa-input').value = '+79991234567';
+  $(w, 'auth-wa-request').click(); await settle(60);
+  check('C76', 'Флаг включён, миграции на сервере нет: «не настроено на сервере», код не показан',
+    waVisible0 && $(w, 'notice-text').textContent.indexOf('не настроено на сервере') !== -1 &&
+    $(w, 'auth-wa-pending').hidden && $(w, 'auth-wa-status').textContent === 'WhatsApp не привязан.',
+    $(w, 'notice-text').textContent + ' | ' + $(w, 'auth-wa-status').textContent);
+  f.remove();
+
+  // Сервер с миграцией
+  resetMockDb(); localStorage.clear(); localStorage.setItem(KEY, GUEST); mockDb.waServer = true;
+  mockDb.session = { user: Object.assign({}, USER_A) };
+  const waStorageBefore = snapshot();
+  f = await makeFrame({ mock: true, patchProtocol: true, configCode: WA_CFG }); await settle(60); w = f.contentWindow;
+  $(w, 'auth-wa-input').value = 'abc';
+  $(w, 'auth-wa-request').click(); await settle(60);
+  check('C77', 'Некорректный номер: подсказка о формате, запрос кода не отправляется',
+    $(w, 'notice-text').textContent.indexOf('международном формате') !== -1 && mockDb.waRequests.length === 0 && $(w, 'auth-wa-pending').hidden,
+    $(w, 'notice-text').textContent);
+
+  $(w, 'auth-wa-input').value = '+7 (999) 123-45-67';
+  $(w, 'auth-wa-request').click(); await settle(60);
+  const allStorage = JSON.stringify(Object.assign({}, localStorage)) + JSON.stringify(Object.assign({}, sessionStorage)) + document.cookie;
+  check('C78', 'Запрос кода: rpc request_whatsapp_code(+79991234567); показаны код и ссылка wa.me на номер из config; номер НЕ показан как привязанный; код не сохранён в браузере',
+    mockDb.rpcCalls[mockDb.rpcCalls.length - 1] === 'request_whatsapp_code' &&
+    JSON.stringify(mockDb.waRequests[0]) === '{"p_phone":"+79991234567"}' &&
+    $(w, 'auth-wa-code').textContent === 'TR-ABCD-2345' && !$(w, 'auth-wa-pending').hidden &&
+    $(w, 'auth-wa-open').href === 'https://wa.me/14155238886?text=TR-ABCD-2345' &&
+    $(w, 'auth-wa-open').rel.indexOf('noopener') !== -1 &&
+    $(w, 'auth-wa-status').textContent.indexOf('будет привязан только после') !== -1 &&
+    $(w, 'auth-wa-status').textContent.indexOf('подтверждён') === -1 &&
+    allStorage.indexOf('TR-ABCD-2345') === -1 && snapshot() === waStorageBefore,
+    JSON.stringify(mockDb.waRequests) + ' | ' + $(w, 'auth-wa-open').href + ' | ' + $(w, 'auth-wa-status').textContent);
+
+  $(w, 'auth-wa-check').click(); await settle(60);
+  check('C79', 'Проверка до получения сообщения сервером: «ещё не получено», номер не привязан, код по-прежнему показан',
+    $(w, 'notice-text').textContent.indexOf('ещё не получено') !== -1 && !$(w, 'auth-wa-pending').hidden &&
+    $(w, 'auth-wa-status').textContent.indexOf('подтверждён') === -1, $(w, 'notice-text').textContent);
+
+  // Webhook получил сообщение и записал привязку для пользователя A
+  mockDb.waLinks[USER_A.id] = { phone: '+79991234567', verified_at: '2026-11-16T08:00:00Z' };
+  $(w, 'auth-wa-check').click(); await settle(60);
+  check('C80', 'После записи привязки сервером: «WhatsApp +79991234567 подтверждён и привязан», код скрыт, user.id прежний',
+    $(w, 'auth-wa-status').textContent === 'WhatsApp +79991234567 подтверждён и привязан к аккаунту.' &&
+    $(w, 'auth-wa-pending').hidden && $(w, 'auth-wa-code').textContent === '' && w.eval('currentUser.id') === USER_A.id,
+    $(w, 'auth-wa-status').textContent);
+
+  mockDb.waRate = { code: 'PT429', message: 'Новый код можно получить через 42 с', hint: 'resend_cooldown' };
+  $(w, 'auth-wa-request').click(); await settle(60);
+  check('C81', 'Лимит сервера (PT429, HTTP 429): показан текст сервера, а не сообщение про письма',
+    $(w, 'notice-text').textContent.indexOf('через 42 с') !== -1 && $(w, 'notice-text').textContent.indexOf('почт') === -1,
+    $(w, 'notice-text').textContent);
+
+  mockDb.waSessionInvalid = true;
+  $(w, 'auth-wa-request').click(); await settle(60);
+  mockDb.waSessionInvalid = false;
+  check('C94', 'Сервер отказал из-за недействительной сессии (42501): «Сессия недействительна…», а не «Нет доступа к этой задаче»',
+    $(w, 'notice-text').textContent.indexOf('Сессия недействительна') !== -1 && $(w, 'notice-text').textContent.indexOf('задаче') === -1,
+    $(w, 'notice-text').textContent);
+
+  $(w, 'auth-wa-request').click(); await settle(60);
+  const codeShown = $(w, 'auth-wa-code').textContent === 'TR-ABCD-2345';
+  try { w.eval('waPending.expiresAt = Date.now() - 1; renderWhatsApp();'); } catch (e) { /* старый код: блока WhatsApp нет */ }
+  check('C82', 'Срок кода истёк (10 минут): код и ссылка скрыты, «Запросите новый код»',
+    codeShown && $(w, 'auth-wa-pending').hidden && $(w, 'auth-wa-code').textContent === '' &&
+    $(w, 'auth-wa-status').textContent.indexOf('истёк') !== -1, $(w, 'auth-wa-status').textContent);
+
+  // Новый код для A, затем смена пользователя: код и привязка A не видны пользователю B
+  $(w, 'auth-wa-request').click(); await settle(60);
+  const pendingA = !$(w, 'auth-wa-pending').hidden;
+  mockSessionEnded(); await settle(60);
+  mockSignIn(Object.assign({}, USER_B)); await settle(80);
+  check('C83', 'Выход и вход другим пользователем: код и привязка A не показаны B, статус «не привязан»',
+    pendingA && w.eval('currentUser.id') === USER_B.id && $(w, 'auth-wa-pending').hidden && $(w, 'auth-wa-code').textContent === '' &&
+    $(w, 'auth-wa-status').textContent === 'WhatsApp не привязан.' && $(w, 'auth-wa-status').textContent.indexOf('9991234567') === -1,
+    w.eval('currentUser.id') + ' | ' + $(w, 'auth-wa-status').textContent);
+
+  // Пользователь B отправил код в WhatsApp и вернулся на вкладку: проверка без нажатия
+  mockDb.waCode = 'TR-WXYZ-6789';
+  $(w, 'auth-wa-input').value = '+79990000002';
+  $(w, 'auth-wa-request').click(); await settle(60);
+  mockDb.waLinks[USER_B.id] = { phone: '+79990000002', verified_at: '2026-11-16T08:05:00Z' };
+  w.dispatchEvent(new w.Event('focus')); await settle(80);
+  check('C84', 'Возвращение на вкладку после отправки кода: привязка проверяется сама, номер B подтверждён',
+    $(w, 'auth-wa-status').textContent === 'WhatsApp +79990000002 подтверждён и привязан к аккаунту.' && $(w, 'auth-wa-pending').hidden,
+    $(w, 'auth-wa-status').textContent);
+  check('C85', 'Нет JS-ошибок в сценарии WhatsApp; гостевые задачи в localStorage не изменены',
+    w.__errors.length === 0 && snapshot() === waStorageBefore, w.__errors.join(' | '));
+  f.remove();
+
+  // ---------- Отвязка номера (ИМИТАЦИЯ сервера: unlink_whatsapp) ----------
+  resetMockDb(); localStorage.clear(); mockDb.waServer = true;
+  mockDb.session = { user: Object.assign({}, USER_A) };
+  f = await makeFrame({ mock: true, patchProtocol: true, configCode: WA_CFG }); await settle(80); w = f.contentWindow;
+  const unlinkHiddenWhenNone = $(w, 'auth-wa-unlink').hidden;
+  f.remove();
+  resetMockDb(); localStorage.clear(); mockDb.waServer = true;
+  mockDb.session = { user: Object.assign({}, USER_A) };
+  mockDb.waLinks[USER_A.id] = { phone: '+79991234567', verified_at: '2026-11-16T08:00:00Z' };
+  f = await makeFrame({ mock: true, patchProtocol: true, configCode: WA_CFG }); await settle(80); w = f.contentWindow;
+  check('C95', 'Кнопка «Отвязать номер» видна только при подтверждённой привязке',
+    unlinkHiddenWhenNone && !$(w, 'auth-wa-unlink').hidden, 'без привязки скрыта: ' + unlinkHiddenWhenNone + '; с привязкой видна: ' + !$(w, 'auth-wa-unlink').hidden);
+
+  w.__confirmAnswer = false;
+  $(w, 'auth-wa-unlink').click(); await settle(60);
+  check('C96', 'Отказ в подтверждении: отвязка не выполняется, номер остаётся привязанным',
+    !mockDb.waUnlinkCalls && w.__confirms.length === 1 && w.__confirms[0].indexOf('Входить по этому номеру станет нельзя') !== -1 &&
+    $(w, 'auth-wa-status').textContent.indexOf('подтверждён и привязан') !== -1, w.__confirms.join(' | '));
+
+  mockDb.waUnlinkResult = { data: { status: 'only_login_method' }, error: null };
+  w.__confirmAnswer = true;
+  $(w, 'auth-wa-unlink').click(); await settle(60);
+  mockDb.waUnlinkResult = null;
+  check('C97', 'Номер — единственный способ входа: «Номер не отвязан…», привязка в интерфейсе сохранена',
+    $(w, 'notice-text').textContent.indexOf('единственный способ входа') !== -1 && !$(w, 'auth-wa-unlink').hidden &&
+    $(w, 'auth-wa-status').textContent.indexOf('подтверждён и привязан') !== -1, $(w, 'notice-text').textContent);
+
+  $(w, 'auth-wa-unlink').click(); await settle(60);
+  check('C98', 'Подтверждённая отвязка: rpc unlink_whatsapp, «Номер отвязан», статус «WhatsApp не привязан», кнопка скрыта; повторная проверка не возвращает привязку',
+    mockDb.waUnlinkCalls === 2 && mockDb.rpcCalls[mockDb.rpcCalls.length - 1] === 'unlink_whatsapp' &&
+    $(w, 'notice-text').textContent.indexOf('Номер отвязан') !== -1 && $(w, 'auth-wa-status').textContent === 'WhatsApp не привязан.' &&
+    $(w, 'auth-wa-unlink').hidden && !mockDb.waLinks[USER_A.id], $(w, 'notice-text').textContent + ' | ' + $(w, 'auth-wa-status').textContent);
+  check('C99', 'Нет JS-ошибок в сценарии отвязки', w.__errors.length === 0, w.__errors.join(' | '));
+  f.remove();
+
+  // ---------- Вход по номеру телефона (shouldCreateUser: false, ИМИТАЦИЯ Supabase Auth) ----------
+  resetMockDb(); localStorage.clear();
+  f = await makeFrame({ mock: true, patchProtocol: true }); await settle(); w = f.contentWindow;
+     check('C87', 'Настоящий config.js (phoneLoginEnabled: true, канал sms, привязка WhatsApp выключена): вход по телефону виден, до нажатия в Supabase не обращается',
+      w.eval('mode') === 'guest' && !$(w, 'auth-phone-login').hidden && mockDb.phoneLoginCalls.length === 0 &&
+      w.TECHREG_CONFIG.phoneLoginEnabled === true && w.TECHREG_CONFIG.phoneLinkEnabled === true && w.TECHREG_CONFIG.whatsappVerifyEnabled === false && w.TECHREG_CONFIG.phoneLoginChannel === 'sms', 'mode ' + w.eval('mode')); f.remove();
+
+  const LOGIN_CFG = VALID.replace(' };', ", phoneLoginEnabled: true };");
+  resetMockDb(); localStorage.clear(); localStorage.setItem(KEY, GUEST);
+  const loginStorageBefore = snapshot();
+  mockDb.phoneUsers['+79991234567'] = Object.assign({ phone: '79991234567' }, USER_A); // номер подтверждён у A (WhatsApp)
+  f = await makeFrame({ mock: true, patchProtocol: true, configCode: LOGIN_CFG }); await settle(); w = f.contentWindow;
+  const loginVisible = !$(w, 'auth-phone-login').hidden;
+  $(w, 'auth-login-phone').value = '+7 999 000-00-99';
+  $(w, 'auth-login-send').click(); await settle(60);
+  const unl = mockDb.phoneLoginCalls[0] || {};
+  check('C88', 'Номер не привязан ни к одному аккаунту: signInWithOtp(shouldCreateUser: false), понятный отказ, новый пользователь не создан, вход не выполнен',
+    loginVisible && unl.phone === '+79990000099' && unl.options && unl.options.shouldCreateUser === false && unl.options.channel === 'sms' &&
+    $(w, 'notice-text').textContent.indexOf('не привязан ни к одному аккаунту') !== -1 && $(w, 'auth-login-code-row').hidden &&
+    mockDb.createdByPhone.length === 0 && w.eval('mode') === 'guest' && mockDb.session === null,
+    JSON.stringify(unl) + ' | ' + $(w, 'notice-text').textContent);
+
+  $(w, 'auth-login-phone').value = '+79991234567';
+  $(w, 'auth-login-send').click(); await settle(60);
+  const codeRowShown = !$(w, 'auth-login-code-row').hidden;
+  $(w, 'auth-login-code').value = '000000';
+  $(w, 'auth-login-verify').click(); await settle(60);
+  check('C89', 'Привязанный номер: код отправлен; неверный код — «Вход не выполнен», остаётся гостевой режим',
+    codeRowShown && mockDb.phoneLoginCalls[1].options.shouldCreateUser === false &&
+    $(w, 'notice-text').textContent.indexOf('Вход не выполнен') !== -1 && w.eval('mode') === 'guest',
+    $(w, 'notice-text').textContent);
+
+  $(w, 'auth-login-code').value = '135246';
+  $(w, 'auth-login-verify').click(); await settle(120);
+  const vSms = mockDb.verifyOtpCalls[mockDb.verifyOtpCalls.length - 1] || {};
+  check('C90', 'Верный код: verifyOtp(type sms), режим «Аккаунт», тот же user.id, что у входа по email; блок входа по телефону скрыт; гостевые задачи не изменены',
+    vSms.type === 'sms' && vSms.phone === '+79991234567' && w.eval('mode') === 'cloud' && w.eval('currentUser.id') === USER_A.id &&
+    $(w, 'auth-phone-login').hidden && mockDb.createdByPhone.length === 0 && snapshot() === loginStorageBefore,
+    JSON.stringify(vSms) + ' | ' + w.eval('mode') + ' ' + w.eval('currentUser && currentUser.id'));
+
+  const reuseLogin = w.TechRegCloud.verifyPhoneLogin ? await w.TechRegCloud.verifyPhoneLogin('+79991234567', '135246')
+    : { error: { kind: 'нет функции verifyPhoneLogin' } };
+  check('C91', 'Повторный ввод того же кода входа отклонён (одноразовый)', reuseLogin.error && reuseLogin.error.kind === 'otp', JSON.stringify(reuseLogin.error));
+  check('C92', 'Нет JS-ошибок в сценарии входа по телефону', w.__errors.length === 0, w.__errors.join(' | '));
+  f.remove();
+
+  resetMockDb(); localStorage.clear();
+  f = await makeFrame({ mock: true, patchProtocol: true, configCode: VALID.replace(' };', ", phoneLoginEnabled: true, phoneLoginChannel: 'whatsapp' };") });
+  await settle(); w = f.contentWindow;
+  $(w, 'auth-login-phone').value = '+79990000099';
+  $(w, 'auth-login-send').click(); await settle(60);
+  const waCall = mockDb.phoneLoginCalls[0] || {};
+  check('C93', 'phoneLoginChannel: whatsapp — код входа запрашивается каналом WhatsApp, по-прежнему с shouldCreateUser: false',
+    waCall.options && waCall.options.channel === 'whatsapp' && waCall.options.shouldCreateUser === false, JSON.stringify(waCall));
+  f.remove();
+
+  // ---------- Способы входа (email + google в одном аккаунте) ----------
+  resetMockDb(); localStorage.clear();
+  const USER_LINKED = { id: 'user-a', email: 'a@example.com', app_metadata: { provider: 'email', providers: ['email', 'google'] } };
+  f = await cloudFrame(USER_LINKED); w = f.contentWindow;
+  check('C100', 'Аккаунт с email и google: строка «Способы входа: email, google» видна',
+    w.eval('mode') === 'cloud' && !$(w, 'auth-user-providers').hidden &&
+    $(w, 'auth-user-providers').textContent === 'Способы входа: email, google', $(w, 'auth-user-providers').textContent);
+
+  // Тот же пользователь получил новый способ входа (USER_UPDATED / повторный SIGNED_IN)
+  mockSignIn({ id: 'user-a', email: 'a@example.com', app_metadata: { providers: ['email', 'google', 'phone'] } }); await settle();
+  check('C101', 'Тот же user.id с новым способом входа: строка обновилась без перезагрузки',
+    $(w, 'auth-user-providers').textContent === 'Способы входа: email, google, phone', $(w, 'auth-user-providers').textContent);
+
+  mockSessionEnded(); await settle();
+  check('C102', 'После выхода (гостевой режим) строка способов входа скрыта',
+    w.eval('mode') === 'guest' && $(w, 'auth-user-providers').hidden, w.eval('mode'));
+  f.remove();
+
+  resetMockDb();
+  f = await cloudFrame({ id: 'user-a', email: 'a@example.com', identities: [{ provider: 'email' }, { provider: 'email' }] }); w = f.contentWindow;
+  const fromIdentities = $(w, 'auth-user-providers').textContent;
+  f.remove(); resetMockDb();
+  f = await cloudFrame(USER_A); w = f.contentWindow;
+  check('C103', 'Без app_metadata — способы из identities без повторов; без данных о способах строка скрыта',
+    fromIdentities === 'Способы входа: email' && w.eval('mode') === 'cloud' && $(w, 'auth-user-providers').hidden,
+    fromIdentities + ' | hidden=' + $(w, 'auth-user-providers').hidden);
+  f.remove();
+
+  resetMockDb();
+  f = await cloudFrame({ id: 'user-a', email: 'a@example.com', app_metadata: { providers: ['<img src=x onerror=alert(1)>', 7, null] } }); w = f.contentWindow;
+  check('C104', 'Имя способа входа выводится как текст (не HTML), нестроковые значения отброшены; нет JS-ошибок',
+    $(w, 'auth-user-providers').querySelector('img') === null &&
+    $(w, 'auth-user-providers').textContent === 'Способы входа: <img src=x onerror=alert(1)>' && w.__errors.length === 0,
+    $(w, 'auth-user-providers').textContent + ' | ' + w.__errors.join(' | '));
+  f.remove();
+
+  // ---------- Роли: блок «Админ: все задачи» (сервер — ИМИТАЦИЯ функций миграции 20261118100000) ----------
+  const seedRoles = function () {
+    mockDb.rows.push(
+      { id: 'a1', user_id: 'user-a', title: 'Задача A1', priority: 'high', deadline: '2026-12-01', status: 'todo', local_id: null, created_at: '2026-11-10T00:00:00Z' },
+      { id: 'b1', user_id: 'user-b', title: 'Чужая B1', priority: 'low', deadline: null, status: 'in_progress', local_id: null, created_at: '2026-11-12T00:00:00Z' },
+      { id: 'b2', user_id: 'user-b', title: '<img src=x onerror=alert(1)>', priority: 'medium', deadline: null, status: 'done', local_id: null, created_at: '2026-11-13T00:00:00Z' }
+    );
+    mockDb.emails = { 'user-a': 'a@example.com', 'user-b': 'b@example.com' };
+  };
+  const adminTitles = w => Array.from(w.document.querySelectorAll('#admin-list .admin-task-title')).map(e => e.textContent);
+
+  // Как сейчас на рабочей базе: миграции ролей нет
+  resetMockDb(); localStorage.clear(); seedRoles();
+  mockDb.session = { user: USER_A };
+  f = await makeFrame({ mock: true, patchProtocol: true }); await settle(80); w = f.contentWindow; // настоящий config.js проекта
+  check('C105', 'Миграции ролей на сервере нет (как рабочая база сейчас): режим «Аккаунт» работает, свои задачи видны, блок админа скрыт, admin_list_tasks не вызывается, сообщений об ошибке нет',
+    w.eval('mode') === 'cloud' && titles(w).join() === 'Задача A1' && $(w, 'admin-section').hidden &&
+    mockDb.adminCalls.join() === 'is_admin' && $(w, 'notice').hidden && w.__errors.length === 0,
+    JSON.stringify({ mode: w.eval('mode'), titles: titles(w), calls: mockDb.adminCalls, notice: $(w, 'notice-text').textContent, errors: w.__errors }));
+  f.remove();
+
+  // Миграция есть, пользователь — не админ
+  resetMockDb(); localStorage.clear(); seedRoles(); mockDb.rolesServer = true;
+  f = await cloudFrame(USER_A); await settle(60); w = f.contentWindow;
+  const direct = w.TechRegCloud.adminListTasks ? await w.TechRegCloud.adminListTasks()
+    : { data: null, error: { kind: 'нет функции adminListTasks' } };
+  check('C106', 'Обычный пользователь: блок скрыт; прямой вызов adminListTasks — сервер отказывает (42501): «Нет прав администратора», задачи не возвращены',
+    $(w, 'admin-section').hidden && mockDb.adminCalls.join() === 'is_admin,admin_list_tasks' &&
+    direct.data === null && direct.error && direct.error.kind === 'forbidden' && direct.error.message.indexOf('Нет прав администратора') !== -1,
+    JSON.stringify({ calls: mockDb.adminCalls, direct }));
+  f.remove();
+
+  // Админ
+  resetMockDb(); localStorage.clear(); seedRoles(); mockDb.rolesServer = true; mockDb.admins = { 'user-a': true };
+  f = await cloudFrame(USER_A); await settle(80); w = f.contentWindow;
+  const firstAdminItem = w.document.querySelector('#admin-list .admin-item');
+  check('C107', 'Админ: блок «Админ: все задачи» виден — задачи всех пользователей с почтой владельца; личный список — только свои задачи; в блоке нет кнопок изменения',
+    !$(w, 'admin-section').hidden && adminTitles(w).join('|') === '<img src=x onerror=alert(1)>|Чужая B1|Задача A1' &&
+    $(w, 'admin-list').textContent.indexOf('b@example.com') !== -1 && $(w, 'admin-status').textContent.indexOf('Всего задач: 3, пользователей: 2') === 0 &&
+    titles(w).join() === 'Задача A1' && $(w, 'admin-section').querySelectorAll('#admin-list button, #admin-list input, #admin-list select').length === 0 &&
+    firstAdminItem && firstAdminItem.textContent.indexOf('Готово') !== -1,
+    JSON.stringify({ hidden: $(w, 'admin-section').hidden, admin: adminTitles(w), own: titles(w), status: $(w, 'admin-status').textContent }));
+  check('C108', 'Название задачи в блоке админа выводится как текст, а не HTML',
+    $(w, 'admin-list').querySelector('img') === null, $(w, 'admin-list').innerHTML.slice(0, 200));
+
+  mockDb.rows.push({ id: 'b3', user_id: 'user-b', title: 'Новая B3', priority: 'high', deadline: null, status: 'todo', local_id: null, created_at: '2026-11-14T00:00:00Z' });
+  $(w, 'admin-refresh').click(); await settle(60);
+  const afterRefresh = adminTitles(w);
+  mockDb.adminRevoked = true; // владелец снял роль, пока страница открыта
+  $(w, 'admin-refresh').click(); await settle(60);
+  check('C109', '«Обновить» подгружает новые задачи; если роль сняли — сервер отказывает, список очищается, показано «Нет прав администратора»',
+    afterRefresh[0] === 'Новая B3' && afterRefresh.length === 4 && adminTitles(w).length === 0 &&
+    $(w, 'admin-status').textContent.indexOf('Нет прав администратора') !== -1,
+    JSON.stringify({ afterRefresh, now: adminTitles(w), status: $(w, 'admin-status').textContent }));
+
+  mockDb.adminRevoked = false;
+  mockSessionEnded(); await settle(60);
+  check('C110', 'После выхода блок админа скрыт и очищен',
+    w.eval('mode') === 'guest' && $(w, 'admin-section').hidden && adminTitles(w).length === 0 && $(w, 'admin-status').textContent === '',
+    w.eval('mode'));
+  check('C111', 'Нет JS-ошибок в сценариях ролей', w.__errors.length === 0, w.__errors.join(' | '));
+  f.remove();
+
+  localStorage.clear();
+  document.getElementById('out').textContent = JSON.stringify({ results: results, list: true });
+}
+run().catch(function (e) { document.getElementById('out').textContent = 'HARNESS ERROR: ' + e.stack + '\n' + JSON.stringify(results); });
+</script>
+</body></html>

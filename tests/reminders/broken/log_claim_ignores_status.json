@@ -1,0 +1,11 @@
+{
+  "title": "Бронь не смотрит на статус: занятый день бронируется повторно",
+  "expected_failures": ["L2", "L4"],
+  "replace": [
+    {
+      "file": "log",
+      "from": "\n   where l.status = 'failed';",
+      "to": ";"
+    }
+  ]
+}

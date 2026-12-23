@@ -1,0 +1,14 @@
+{
+  "title": "зависшие отправки не закрываются",
+  "expected_failures": [
+    "T5",
+    "U4"
+  ],
+  "replace": [
+    {
+      "file": "rules",
+      "from": "   where l.status = 'sending'\n     and l.updated_at",
+      "to": "   where false\n     and l.updated_at"
+    }
+  ]
+}

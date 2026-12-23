@@ -1,0 +1,15 @@
+# Настройки Supabase CLI для функций проекта TechReg Task Tracker.
+# Секретов здесь нет. Функция whatsapp-webhook НЕ развёрнута.
+#
+# Twilio не отправляет JWT Supabase, поэтому проверка JWT для webhook
+# выключена; запрос проверяется подписью X-Twilio-Signature (core.js).
+# Для развёртывания без этого файла: supabase functions deploy whatsapp-webhook --no-verify-jwt
+project_id = "techreg-task-tracker"
+
+[functions.whatsapp-webhook]
+verify_jwt = false
+
+# Рассылку напоминаний вызывает расписание, а не пользователь: вместо JWT
+# запрос проверяется секретом x-cron-secret (handler.js). Функция НЕ развёрнута.
+[functions.send-reminders]
+verify_jwt = false

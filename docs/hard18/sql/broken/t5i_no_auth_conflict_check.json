@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: номер не сверяется с аккаунтами Supabase Auth",
+  "breaks_rule": "Номер — способ входа другого аккаунта: отказ до обновления Auth",
+  "expected_failures": [
+    "T5.19"
+  ],
+  "replace": [
+    {
+      "from": "  if exists (select 1 from auth.users u where u.id <> p_user and u.phone in (v_digits, p_phone)) then",
+      "to": "  if false then -- КОНТРОЛЬНАЯ ОШИБКА"
+    }
+  ]
+}

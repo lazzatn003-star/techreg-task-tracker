@@ -1,0 +1,16 @@
+{
+  "title": "Контрольная ошибка: нет ограничения частоты запросов кода",
+  "breaks_rule": "повторная отправка и частота запросов ограничены на сервере",
+  "file": "003",
+  "expected_failures": [
+    "T4.11",
+    "T4.13",
+    "T4.14"
+  ],
+  "replace": [
+    {
+      "from": "  select max(c.created_at) into v_last\n    from app_private.verification_codes c\n   where c.user_id = v_user_id and c.channel = p_channel and c.target = v_target;\n  if v_last is not null and v_last > clock_timestamp() - interval '60 seconds' then\n    raise exception 'Повторно запросить код можно через % с',\n      ceil(extract(epoch from (v_last + interval '60 seconds' - clock_timestamp())))::int\n      using errcode = 'PT429', hint = 'resend_cooldown';\n  end if;\n\n  if (select count(*) from app_private.verification_codes c\n       where c.user_id = v_user_id\n         and c.created_at > clock_timestamp() - interval '1 hour') >= 10 then\n    raise exception 'Слишком много запросов кода: не больше 10 в час'\n      using errcode = 'PT429', hint = 'user_hourly_limit';\n  end if;\n\n  if (select count(*) from app_private.verification_codes c\n       where c.channel = p_channel and c.target = v_target\n         and c.created_at > clock_timestamp() - interval '1 hour') >= 5 then\n    raise exception 'Слишком много запросов кода для этого адреса: не больше 5 в час'\n      using errcode = 'PT429', hint = 'target_hourly_limit';\n  end if;\n",
+      "to": "  -- (контрольная ошибка: проверки частоты удалены)\n"
+    }
+  ]
+}

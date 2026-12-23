@@ -1,0 +1,13 @@
+{
+  "test": 4,
+  "file": "003",
+  "title": "Контрольная ошибка: код принимается после истечения срока",
+  "breaks_rule": "Код нельзя использовать после истечения срока",
+  "expected_failures": ["T4.3"],
+  "replace": [
+    {
+      "from": "  if now() >= v_row.expires_at then\n    return jsonb_build_object('status', 'expired');\n  end if;",
+      "to": "  -- КОНТРОЛЬНАЯ ОШИБКА: проверка срока действия удалена"
+    }
+  ]
+}

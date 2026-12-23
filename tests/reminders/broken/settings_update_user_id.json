@@ -1,0 +1,11 @@
+{
+  "title": "Выдано право update на user_id",
+  "expected_failures": ["S7"],
+  "replace": [
+    {
+      "file": "settings",
+      "from": "grant update (in_app, email, d3, d1, d0, overdue)",
+      "to": "grant update (user_id, in_app, email, d3, d1, d0, overdue)"
+    }
+  ]
+}

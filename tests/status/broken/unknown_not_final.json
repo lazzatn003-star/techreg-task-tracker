@@ -1,0 +1,18 @@
+{
+  "title": "unknown можно отправить повторно",
+  "expected_failures": [
+    "F3"
+  ],
+  "replace": [
+    {
+      "file": "rules",
+      "from": "   where l.status = 'failed';",
+      "to": "   where l.status in ('failed', 'unknown');"
+    },
+    {
+      "file": "rules",
+      "from": "(old.status = 'failed' and new.status = 'sending')",
+      "to": "(old.status in ('failed', 'unknown') and new.status = 'sending')"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: обработку сообщения может вызвать браузер",
+  "breaks_rule": "consume_whatsapp_code доступна только серверу (service_role)",
+  "expected_failures": [
+    "T5.16"
+  ],
+  "replace": [
+    {
+      "from": "grant execute on function public.consume_whatsapp_code(text, text, text) to service_role;",
+      "to": "grant execute on function public.consume_whatsapp_code(text, text, text) to service_role, anon, authenticated; -- КОНТРОЛЬНАЯ ОШИБКА"
+    }
+  ]
+}

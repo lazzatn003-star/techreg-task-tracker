@@ -1,0 +1,17 @@
+{
+  "test": 7,
+  "file": "005",
+  "title": "Контрольная ошибка: вместо функции — политика RLS «админ видит все tasks»",
+  "breaks_rule": "Личный список админа содержит только его задачи; у tasks ровно 4 политики",
+  "expected_failures": [
+    "T7.2",
+    "T7.11",
+    "T7.14"
+  ],
+  "replace": [
+    {
+      "from": "grant execute on function public.admin_list_tasks() to authenticated;\n",
+      "to": "grant execute on function public.admin_list_tasks() to authenticated;\n-- КОНТРОЛЬНАЯ ОШИБКА: политика для админа на tasks\ncreate policy \"tasks_select_admin\" on public.tasks for select to authenticated using (public.is_admin());\n"
+    }
+  ]
+}

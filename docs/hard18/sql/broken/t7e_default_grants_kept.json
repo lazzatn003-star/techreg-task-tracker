@@ -1,0 +1,16 @@
+{
+  "test": 7,
+  "file": "005",
+  "title": "Контрольная ошибка: права Supabase по умолчанию на profiles не отозваны у authenticated",
+  "breaks_rule": "У пользователя нет прав на изменение profiles (защита не только политикой RLS)",
+  "expected_failures": [
+    "T7.7",
+    "T7.14"
+  ],
+  "replace": [
+    {
+      "from": "revoke all on table public.profiles from authenticated;\n",
+      "to": "-- КОНТРОЛЬНАЯ ОШИБКА: права по умолчанию у authenticated не отозваны\n"
+    }
+  ]
+}

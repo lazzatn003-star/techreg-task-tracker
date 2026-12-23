@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: код принимается с любого номера отправителя",
+  "breaks_rule": "Код подтверждает только тот номер, для которого выдан",
+  "expected_failures": [
+    "T5.7"
+  ],
+  "replace": [
+    {
+      "from": "       where c.phone = v_phone\n         and c.created_at > clock_timestamp() - interval '24 hours'",
+      "to": "       where c.created_at > clock_timestamp() - interval '24 hours' -- КОНТРОЛЬНАЯ ОШИБКА: номер отправителя не сверяется"
+    }
+  ]
+}

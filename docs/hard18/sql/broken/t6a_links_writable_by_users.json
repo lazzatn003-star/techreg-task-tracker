@@ -1,0 +1,15 @@
+{
+  "test": 6,
+  "file": "004",
+  "title": "Контрольная ошибка: права Supabase по умолчанию на whatsapp_links не отозваны",
+  "breaks_rule": "Браузер не может записать или изменить привязку номера",
+  "expected_failures": [
+    "T6.4"
+  ],
+  "replace": [
+    {
+      "from": "revoke all on table public.whatsapp_links from anon;\nrevoke all on table public.whatsapp_links from authenticated;\n",
+      "to": "-- КОНТРОЛЬНАЯ ОШИБКА: права по умолчанию не отозваны\n"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "title": "бронь не смотрит на отказ от писем",
+  "expected_failures": [
+    "R1",
+    "R2"
+  ],
+  "replace": [
+    {
+      "file": "rules",
+      "from": "where s.user_id = p_user_id and not s.email) then",
+      "to": "where false) then"
+    }
+  ]
+}

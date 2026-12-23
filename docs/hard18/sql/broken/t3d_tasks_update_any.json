@@ -1,0 +1,14 @@
+{
+  "title": "Контрольная ошибка: лишняя разрешающая политика UPDATE для tasks",
+  "breaks_rule": "другой пользователь не может изменить чужую задачу (разрешающие политики объединяются через OR)",
+  "file": "001",
+  "expected_failures": [
+    "T3.13"
+  ],
+  "replace": [
+    {
+      "from": "create policy \"tasks_update_own\"\n  on public.tasks for update\n  to authenticated\n  using ((select auth.uid()) = user_id)\n  with check ((select auth.uid()) = user_id);",
+      "to": "create policy \"tasks_update_own\"\n  on public.tasks for update\n  to authenticated\n  using ((select auth.uid()) = user_id)\n  with check ((select auth.uid()) = user_id);\n\n-- ОШИБКА: «общая» политика, добавленная рядом с правильной\ncreate policy \"tasks_update_team\"\n  on public.tasks for update\n  to authenticated\n  using (true);"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "title": "итог принимается и для failed",
+  "expected_failures": [
+    "F4"
+  ],
+  "replace": [
+    {
+      "file": "log",
+      "from": "     and l.status = 'sending';",
+      "to": "     and l.status in ('sending', 'failed');"
+    },
+    {
+      "file": "rules",
+      "from": "(old.status = 'failed' and new.status = 'sending')",
+      "to": "(old.status = 'failed')"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: номер можно привязать ко второму пользователю",
+  "breaks_rule": "Номер принадлежит только одному пользователю",
+  "expected_failures": [
+    "T5.8"
+  ],
+  "replace": [
+    {
+      "from": "  phone       text        not null constraint whatsapp_links_phone_key unique,",
+      "to": "  phone       text        not null, -- КОНТРОЛЬНАЯ ОШИБКА: нет уникальности номера"
+    },
+    {
+      "from": "  if v_owner is not null and v_owner <> p_user then",
+      "to": "  if false then -- КОНТРОЛЬНАЯ ОШИБКА: владелец номера не проверяется"
+    },
+    {
+      "from": "  if exists (select 1 from auth.users u where u.id <> p_user and u.phone in (v_digits, p_phone)) then",
+      "to": "  if false then -- КОНТРОЛЬНАЯ ОШИБКА: Auth не проверяется"
+    }
+  ]
+}

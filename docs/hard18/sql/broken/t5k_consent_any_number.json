@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: «ДА» принимается с любого номера",
+  "breaks_rule": "Согласие только с номера, для которого запрошено",
+  "expected_failures": [
+    "T5.26"
+  ],
+  "replace": [
+    {
+      "from": "     where c.phone = v_phone and c.decided_at is null",
+      "to": "     where c.decided_at is null -- КОНТРОЛЬНАЯ ОШИБКА"
+    }
+  ]
+}

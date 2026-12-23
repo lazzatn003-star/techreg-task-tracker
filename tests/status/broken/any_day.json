@@ -1,0 +1,13 @@
+{
+  "title": "бронь на любую дату",
+  "expected_failures": [
+    "F6"
+  ],
+  "replace": [
+    {
+      "file": "rules",
+      "from": "  if p_sent_on is distinct from public.reminder_today() then",
+      "to": "  if false then"
+    }
+  ]
+}

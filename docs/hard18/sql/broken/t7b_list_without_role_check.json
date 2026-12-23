@@ -1,0 +1,16 @@
+{
+  "test": 7,
+  "file": "005",
+  "title": "Контрольная ошибка: admin_list_tasks не проверяет роль (защита только скрытием блока в интерфейсе)",
+  "breaks_rule": "Все задачи видит только админ, проверка на сервере",
+  "expected_failures": [
+    "T7.6",
+    "T7.13"
+  ],
+  "replace": [
+    {
+      "from": "  if (select auth.uid()) is null or not public.is_admin() then\n",
+      "to": "  if false then -- КОНТРОЛЬНАЯ ОШИБКА: роль не проверяется\n"
+    }
+  ]
+}

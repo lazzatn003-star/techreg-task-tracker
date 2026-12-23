@@ -1,0 +1,14 @@
+{
+  "title": "Контрольная ошибка: политика чтения tasks пропускает все строки",
+  "breaks_rule": "другой пользователь не получает доступ к чужим задачам",
+  "file": "001",
+  "expected_failures": [
+    "T3.12"
+  ],
+  "replace": [
+    {
+      "from": "create policy \"tasks_select_own\"\n  on public.tasks for select\n  to authenticated\n  using ((select auth.uid()) = user_id);",
+      "to": "create policy \"tasks_select_own\"\n  on public.tasks for select\n  to authenticated\n  using (true);"
+    }
+  ]
+}

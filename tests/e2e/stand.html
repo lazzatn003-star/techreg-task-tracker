@@ -1,0 +1,1071 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>E2E: приложение + PostgreSQL</title></head>
+<body>
+<pre id="out">RUNNING</pre>
+<div id="frames"></div>
+<script type="module">
+// Сквозной локальный тест TechReg Task Tracker.
+//
+// НАСТОЯЩЕЕ: index.html, style.css, config-логика, cloud.js, app.js проекта; supabase-js той же
+// версии, что в index.html (tests/regression/vendor, sha384 сверен); PostgreSQL 18 (PGlite) со ВСЕМИ
+// миграциями из supabase/migrations.
+// ИМИТАЦИЯ: окружение Supabase (роли, auth.uid() — docs/hard18/sql/000_supabase_test_stub.sql),
+// HTTP-слой PostgREST и Auth (функция pgrest ниже): роль и пользователь берутся из JWT в заголовке
+// Authorization, как в Supabase; JWT не подписан. Это НЕ проверка реального Supabase.
+import { PGlite } from '/docs/hard18/vendor/pglite-0.5.13/dist/index.js';
+
+const A = { id: '11111111-1111-4111-8111-111111111111', email: 'a@test.local' };
+const B = { id: '22222222-2222-4222-8222-222222222222', email: 'b@test.local' };
+const HOST = 'test.supabase.local';
+const STORAGE_KEY = 'sb-test-auth-token';   // так supabase-js называет ключ для https://test.supabase.local
+const TASKS_KEY = 'techreg-tasks';
+const CLOSE = '<' + '/script>';
+
+async function text(p) {
+  const r = await fetch(p, { cache: 'no-store' });
+  if (!r.ok) throw new Error('Не найден ' + p);
+  return (await r.text()).replace(/\r\n/g, '\n');
+}
+const FILES = {
+  stub: await text('/docs/hard18/sql/000_supabase_test_stub.sql'),
+  m1: await text('/supabase/migrations/20261115120000_create_tasks.sql'),
+  m1b: await text('/supabase/migrations/20261115160000_restore_update_deadline_grant.sql'),
+  m2: await text('/supabase/migrations/20261116090000_work_periods_and_safe_import.sql'),
+  m4: await text('/supabase/migrations/20261116120000_whatsapp_reverse_verification.sql'),
+  m5: await text('/supabase/migrations/20261118100000_roles_admin.sql'),
+  m6: await text('/supabase/migrations/20261125090000_reminder_settings.sql'),
+  html: await text('/index.html'),
+  sdk: await text('/tests/regression/vendor/supabase.js'),
+  cloud: await text('/cloud.js'),
+  app: await text('/app.js'),
+  liveCheck: await text('/tests/live/live-check.html'),
+  authCheck: await text('/tests/live/auth-check.html')
+};
+
+// Контрольный режим (?control=rls_open): политика чтения tasks пропускает все строки —
+// проверки изоляции (E16, E21, E23: X3, X9) обязаны дать FAIL. Меняется только копия миграции в памяти.
+const CONTROL = new URLSearchParams(location.search).get('control');
+// ?control=phone_signup: копия cloud.js запрашивает код входа с shouldCreateUser: true —
+// проверка E27 (новый пользователь по номеру не создаётся) обязана дать FAIL.
+const PHONE_SIGNUP_FROM = 'shouldCreateUser: false, channel: phoneLoginChannel';
+if (CONTROL === 'phone_signup') {
+  if (FILES.cloud.split(PHONE_SIGNUP_FROM).length !== 2) throw new Error('control: shouldCreateUser not found');
+  FILES.cloud = FILES.cloud.replace(PHONE_SIGNUP_FROM, 'shouldCreateUser: true, channel: phoneLoginChannel');
+}
+// ?control=no_task_id: копия cloud.js не отправляет номер новой задачи (как было до защиты) —
+// E46 и E47 (повтор отклоняет база) обязаны дать FAIL.
+const TASK_ID_LINE = 'row.id = fields.id;';
+if (CONTROL === 'no_task_id') {
+  if (FILES.cloud.split(TASK_ID_LINE).length !== 2) throw new Error('control: task id line not found');
+  FILES.cloud = FILES.cloud.replace(TASK_ID_LINE, '');
+}
+// ?control=full_save: копия cloud.js отправляет при сохранении настроек все поля формы,
+// как было раньше, — E50 (старая вкладка не включает письма обратно) обязана дать FAIL.
+const CHANGED_ONLY = 'if (!loaded || row[name] !== (loaded[name] === true)) {';
+if (CONTROL === 'full_save') {
+  if (FILES.cloud.split(CHANGED_ONLY).length !== 2) throw new Error('control: changed fields line not found');
+  FILES.cloud = FILES.cloud.replace(CHANGED_ONLY, 'if (true) {');
+}
+// ?control=email_stuck: копия cloud.js никогда не отправляет изменение флажка «Письма» —
+// E51 (сам пользователь возвращается в получатели) обязана дать FAIL.
+const CHANGE_LINE = 'changes[name] = row[name];';
+if (CONTROL === 'email_stuck') {
+  if (FILES.cloud.split(CHANGE_LINE).length !== 2) throw new Error('control: change line not found');
+  FILES.cloud = FILES.cloud.replace(CHANGE_LINE, "if (name !== 'email') changes[name] = row[name];");
+}
+if (CONTROL === 'rls_open') {
+  const sel = ['create policy "tasks_select_own"', '  on public.tasks for select', '  to authenticated',
+    '  using ((select auth.uid()) = user_id);'].join('\n');
+  if (FILES.m1.split(sel).length !== 2) throw new Error('control: policy text not found');
+  FILES.m1 = FILES.m1.replace(sel, sel.replace('using ((select auth.uid()) = user_id);', 'using (true);'));
+}
+
+// ---------- База и блокировка (запросы приложения и проверки не перемешиваются) ----------
+let db = null, pgVersion = null;
+let chain = Promise.resolve();
+function locked(fn) { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; }
+async function freshDb(withPeriods) {
+  if (db) await db.close();
+  db = new PGlite(); await db.waitReady;
+  pgVersion = pgVersion || (await db.query('select version() v')).rows[0].v;
+  await db.exec(FILES.stub); await db.exec(FILES.m1); await db.exec(FILES.m1b);
+  if (withPeriods) await db.exec(FILES.m2);
+  await db.query('insert into auth.users (id, email, email_confirmed_at) values ($1,$2,now()),($3,$4,now())', [A.id, A.email, B.id, B.email]);
+  await db.query('insert into auth.sessions (id, user_id) values ($1,$1),($2,$2)', [A.id, B.id]);
+}
+const admin = (sql, params) => locked(async () => { await db.exec("reset role; select set_config('request.jwt.claims', '', false);"); return (await db.query(sql, params || [])).rows; });
+
+// ---------- ИМИТАЦИЯ Supabase Auth: сессия и JWT ----------
+const b64 = o => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+// session_id — как в JWT Supabase; строка сессии в auth.sessions имеет тот же id, что и пользователь
+function jwtFor(user, expSec) { return b64({ alg: 'none', typ: 'JWT' }) + '.' + b64({ sub: user.id, role: 'authenticated', email: user.email, aud: 'authenticated', exp: expSec, session_id: user.id }) + '.unsigned'; }
+function storeSession(user, expired) {
+  const exp = Math.floor(Date.now() / 1000) + (expired ? -3600 : 3600);
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    access_token: jwtFor(user, exp), token_type: 'bearer', expires_in: 3600, expires_at: exp,
+    refresh_token: 'refresh-' + user.id, user: { id: user.id, email: user.email, aud: 'authenticated', role: 'authenticated' }
+  }));
+}
+function claimsFrom(headers) {
+  const auth = headers.get('authorization') || '';
+  const token = auth.replace(/^Bearer\s+/i, '');
+  const parts = token.split('.');
+  if (parts.length !== 3) return { role: 'anon' };               // publishable key — роль anon
+  try {
+    const p = JSON.parse(decodeURIComponent(escape(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')))));
+    if (p.exp && p.exp < Date.now() / 1000) return { expired: true };
+    return { role: p.role, sub: p.sub, session_id: p.session_id };
+  } catch (e) { return { role: 'anon' }; }
+}
+
+// Пользователь в ответе Auth: из auth.users (email и/или телефон)
+const otpLog = [];
+const phoneOtps = {};
+function userJson(u) {
+  const identities = [];
+  if (u.email) identities.push({ id: 'identity-' + u.id, identity_id: 'identity-' + u.id, user_id: u.id, provider: 'email', identity_data: { email: u.email, sub: u.id, email_verified: true } });
+  if (u.phone) identities.push({ id: 'identity-phone-' + u.id, identity_id: 'identity-phone-' + u.id, user_id: u.id, provider: 'phone', identity_data: { phone: u.phone, sub: u.id, phone_verified: true } });
+  return { id: u.id, aud: 'authenticated', role: 'authenticated', email: u.email || '', phone: u.phone || '',
+    email_confirmed_at: u.email ? '2026-11-15T00:00:00Z' : null, phone_confirmed_at: u.phone_confirmed_at ? new Date(u.phone_confirmed_at).toISOString() : null,
+    app_metadata: {}, user_metadata: {}, identities, created_at: '2026-11-15T00:00:00Z', updated_at: '2026-11-15T00:00:00Z' };
+}
+
+// ---------- ИМИТАЦИЯ PostgREST ----------
+const IDENT = /^[a-z_][a-z0-9_]*$/;
+const json = (status, body, extra) => new Response(body === null ? null : JSON.stringify(body), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, extra || {}) });
+const httpLog = [];
+// Управление «сетью» для таблицы reminder_settings; loseTaskInsert — задача
+// записывается в базу, а ответ до приложения не доходит (E46, E48)
+const net = { fail: false, gate: null, beforeInsert: null, loseTaskInsert: false };
+function statusFor(code, role) {
+  if (code === '42501') return role === 'anon' ? 401 : 403;
+  if (code === '23505' || code === '23503') return 409;
+  if (code === 'PT429') return 429;
+  if (/^2[23]/.test(code) || code === 'P0001') return 400;
+  if (code === '42P01') return 404;
+  return 500;
+}
+async function pgrest(input, init) {
+  const req = new Request(input, init);
+  const url = new URL(req.url);
+  const body = init && init.body ? JSON.parse(init.body) : null;
+  // --- Auth ---
+  if (url.pathname.startsWith('/auth/v1/')) {
+    httpLog.push({ method: req.method, path: url.pathname + url.search });
+    if (url.pathname === '/auth/v1/token') {
+      return json(400, { code: 400, error_code: 'refresh_token_not_found', error: 'invalid_grant', error_description: 'Invalid Refresh Token: Refresh Token Not Found', msg: 'Invalid Refresh Token: Refresh Token Not Found' });
+    }
+    if (url.pathname === '/auth/v1/logout') return json(204, null);
+    if (url.pathname === '/auth/v1/user' && req.method === 'GET') {
+      const c = claimsFrom(req.headers);
+      const rows = c.sub ? await admin('select id, email, phone, phone_confirmed_at from auth.users where id = $1', [c.sub]) : [];
+      if (!rows.length) return json(401, { code: 401, error_code: 'bad_jwt', msg: 'invalid JWT' });
+      return json(200, userJson(rows[0]));
+    }
+    // Вход по телефону. Неизвестный номер: create_user false — 422 otp_disabled (как в рабочем
+    // проекте), create_user true — НОВЫЙ пользователь (так Supabase создаёт дубль)
+    if (url.pathname === '/auth/v1/otp' && req.method === 'POST' && body && body.phone) {
+      otpLog.push({ phone: body.phone, create_user: body.create_user, channel: body.channel });
+      const digits = String(body.phone).replace(/^\+/, '');
+      let rows = await admin('select id from auth.users where phone = $1', [digits]);
+      if (!rows.length) {
+        if (body.create_user === false) return json(422, { code: 422, error_code: 'otp_disabled', msg: 'Signups not allowed for otp' });
+        rows = await admin('insert into auth.users (id, phone) values (gen_random_uuid(), $1) returning id', [digits]);
+      }
+      phoneOtps[digits] = { token: '123456', used: false, userId: rows[0].id };
+      return json(200, {});
+    }
+    if (url.pathname === '/auth/v1/verify' && req.method === 'POST') {
+      const digits = String(body && body.phone || '').replace(/^\+/, '');
+      const o = phoneOtps[digits];
+      if (!o || o.used || body.type !== 'sms' || body.token !== o.token) {
+        return json(403, { code: 403, error_code: 'otp_expired', msg: 'Token has expired or is invalid' });
+      }
+      o.used = true;
+      await admin('update auth.users set phone_confirmed_at = coalesce(phone_confirmed_at, now()) where id = $1', [o.userId]);
+      await admin('insert into auth.sessions (id, user_id) values ($1, $1) on conflict do nothing', [o.userId]);
+      const u = (await admin('select id, email, phone, phone_confirmed_at from auth.users where id = $1', [o.userId]))[0];
+      const exp = Math.floor(Date.now() / 1000) + 3600;
+      return json(200, { access_token: jwtFor(u, exp), token_type: 'bearer', expires_in: 3600, expires_at: exp,
+        refresh_token: 'refresh-' + u.id, user: userJson(u) });
+    }
+    return json(404, { msg: 'not found' });
+  }
+  // Сбой или задержка сети для настроек напоминаний (E36, E39, E40, E43)
+  if (url.pathname === '/rest/v1/reminder_settings') {
+    if (net.gate) await net.gate;
+    if (net.fail) throw new TypeError('Failed to fetch');
+    if (net.beforeInsert && req.method === 'POST') {
+      const hook = net.beforeInsert; net.beforeInsert = null; await hook();
+    }
+  }
+  // --- REST ---
+  const claims = claimsFrom(req.headers);
+  if (claims.expired) return json(401, { code: 'PGRST303', message: 'JWT expired' });
+  let path = url.pathname.replace(/^\/rest\/v1\//, '');
+  const params = url.searchParams;
+  const cols = (params.get('select') || '*').split(',').map(s => s.trim()).filter(Boolean);
+  if (!cols.every(c => c === '*' || IDENT.test(c))) return json(400, { code: 'PGRST100', message: 'bad select' });
+  const where = [], args = [];
+  for (const [k, v] of params) {
+    if (['select', 'order', 'limit', 'columns', 'on_conflict'].includes(k)) continue;
+    if (!IDENT.test(k) || !v.startsWith('eq.')) return json(400, { code: 'PGRST100', message: 'unsupported filter ' + k });
+    args.push(v.slice(3)); where.push(k + ' = $' + args.length);
+  }
+  const single = (req.headers.get('accept') || '').includes('vnd.pgrst.object');
+  const returning = cols.join(', ');
+  let sql, sqlArgs = args.slice();
+  if (path.startsWith('rpc/')) {
+    const fn = path.slice(4);
+    if (!IDENT.test(fn)) return json(400, { message: 'bad fn' });
+    const keys = Object.keys(body || {});
+    sql = 'select public.' + fn + '(' + keys.map((k, i) => k + ' => $' + (i + 1) + (typeof body[k] === 'object' ? '::jsonb' : '')).join(', ') + ') as r';
+    sqlArgs = keys.map(k => typeof body[k] === 'object' ? JSON.stringify(body[k]) : body[k]);
+  } else {
+    if (!IDENT.test(path)) return json(400, { message: 'bad table' });
+    const table = 'public.' + path;
+    const w = where.length ? ' where ' + where.join(' and ') : '';
+    if (req.method === 'GET') {
+      const order = params.get('order');
+      let ord = '';
+      if (order) { const [c, dir] = order.split('.'); if (!IDENT.test(c)) return json(400, {}); ord = ' order by ' + c + (dir === 'desc' ? ' desc' : ''); }
+      const lim = params.get('limit') ? ' limit ' + parseInt(params.get('limit'), 10) : '';
+      sql = 'select ' + returning + ' from ' + table + w + ord + lim;
+    } else if (req.method === 'POST') {
+      const rows = Array.isArray(body) ? body : [body];
+      const keys = Object.keys(rows[0]).filter(k => IDENT.test(k));
+      sqlArgs = [];
+      const values = rows.map(r => '(' + keys.map(k => { sqlArgs.push(r[k]); return '$' + sqlArgs.length; }).join(', ') + ')').join(', ');
+      sql = 'insert into ' + table + ' (' + keys.join(', ') + ') values ' + values + ' returning ' + returning;
+    } else if (req.method === 'PATCH') {
+      const keys = Object.keys(body).filter(k => IDENT.test(k));
+      sqlArgs = keys.map(k => body[k]).concat(args);
+      const shifted = where.map((cond, i) => cond.replace('$' + (i + 1), '$' + (keys.length + i + 1)));
+      sql = 'update ' + table + ' set ' + keys.map((k, i) => k + ' = $' + (i + 1)).join(', ') + (shifted.length ? ' where ' + shifted.join(' and ') : '') + ' returning ' + returning;
+    } else if (req.method === 'DELETE') {
+      sql = 'delete from ' + table + w + ' returning ' + returning;
+    } else {
+      return json(405, {});
+    }
+  }
+  const lose = net.loseTaskInsert && path === 'tasks' && req.method === 'POST';
+  if (lose) net.loseTaskInsert = false;
+  const response = await locked(async () => {
+    // Как PostgREST: в request.jwt.claims — утверждения JWT (здесь sub, role и session_id)
+    const claimsJson = JSON.stringify(claims.sub ? { sub: claims.sub, role: claims.role, session_id: claims.session_id } : { role: claims.role });
+    try {
+      await db.exec("reset role; select set_config('request.jwt.claims', '" + claimsJson + "', false); set role " + (claims.role === 'authenticated' ? 'authenticated' : 'anon') + ';');
+      // Как PostgREST: date — строка YYYY-MM-DD, timestamptz — строка ISO (а не объект Date)
+      const res = await db.query(sql, sqlArgs, { parsers: { 1082: v => v, 1184: v => new Date(v).toISOString() } });
+      await db.exec("reset role; select set_config('request.jwt.claims', '', false);");
+      httpLog.push({ method: req.method, path, status: 200, rows: res.rows.length });
+      if (path.startsWith('rpc/')) return json(200, res.rows[0].r);
+      if (single) return res.rows.length === 1 ? json(200, res.rows[0]) : json(406, { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' });
+      return json(200, res.rows);
+    } catch (e) {
+      await db.exec("reset role; select set_config('request.jwt.claims', '', false);");
+      let code = e.code || 'XX000', status = statusFor(code, claims.role), message = e.message;
+      if (code === '42P01') { code = 'PGRST205'; message = "Could not find the table 'public." + path + "' in the schema cache"; }
+      httpLog.push({ method: req.method, path, status, code, message });
+      return json(status, { code, message, details: e.detail || null, hint: e.hint || null });
+    }
+  });
+  if (lose) throw new TypeError('Failed to fetch');
+  return response;
+}
+window.__pgrest = pgrest;
+
+// ---------- Приложение в iframe (настоящие файлы проекта) ----------
+const CONFIG = "window.TECHREG_CONFIG = { supabaseUrl: 'https://" + HOST + "', supabasePublishableKey: 'sb_publishable_E2E_TEST_ONLY' };";
+const esc = c => c.split(CLOSE).join('<\\/script>');
+function stub() {
+  return '<script>window.__errors=[];window.__confirmAnswer=true;window.__confirms=[];' +
+    'window.addEventListener("error",function(e){__errors.push(e.message);});' +
+    'window.addEventListener("unhandledrejection",function(e){__errors.push("unhandled: "+(e.reason&&e.reason.message||e.reason));});' +
+    'window.alert=function(m){__errors.push("alert: "+m);};' +
+    'window.confirm=function(m){__confirms.push(String(m));return __confirmAnswer;};' +
+    'var __realFetch=window.fetch.bind(window);' +
+    'window.fetch=function(i,o){var u=new URL(typeof i==="string"?i:i.url,location.href);' +
+    'return u.host==="' + HOST + '"?window.parent.__pgrest(i,o):__realFetch(i,o);};' + CLOSE;
+}
+// Единственная правка кода для стенда: iframe с srcdoc имеет адрес about:srcdoc,
+// поэтому проверку «сайт открыт по http(s)» в тестовой копии cloud.js отключаем
+// (так же делают тесты интерфейса tests/ui). Остальной код — без изменений.
+const PROTOCOL_CHECK = "if (location.protocol !== 'http:' && location.protocol !== 'https:') {";
+function cloudForStand() {
+  if (FILES.cloud.split(PROTOCOL_CHECK).length !== 2) throw new Error('cloud.js: точка правки для стенда не найдена');
+  return FILES.cloud.replace(PROTOCOL_CHECK, 'if (false) {');
+}
+let frame = null;
+async function openApp(config) {
+  if (frame) frame.remove();
+  const doc = FILES.html
+    .replace('<head>', '<head><base href="' + location.origin + '/">')
+    .replace(/href=\"https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/picocss\/[\d.]+\/pico\.min\.css\"/, 'href="tests/regression/vendor/pico.min.css"')
+    .replace(/<script src="https:\/\/cdn\.jsdelivr\.net[^>]*>\s*<\/script>/, stub() + '<script>' + esc(FILES.sdk) + CLOSE)
+    .replace('<script src="config.js">' + CLOSE, '<script>' + (config || CONFIG) + CLOSE)
+    .replace('<script src="cloud.js">' + CLOSE, '<script>' + esc(cloudForStand()) + CLOSE)
+    .replace('<script src="app.js">' + CLOSE, '<script>' + esc(FILES.app) + CLOSE);
+  if (/cdn\.jsdelivr|cdnjs\.cloudflare|src="(config|cloud|app)\.js"/.test(doc)) throw new Error('script tags not replaced');
+  frame = document.createElement('iframe');
+  frame.style.width = '900px'; frame.style.height = '1200px';
+  await new Promise(res => { frame.onload = res; frame.srcdoc = doc; document.getElementById('frames').appendChild(frame); });
+  return frame.contentWindow;
+}
+// Страница проверки реального Supabase (tests/live/*) — в той же имитации:
+// SDK и config.js подменяются локальными, запросы уходят в pgrest.
+async function openLivePage(html) {
+  if (frame) frame.remove();
+  const doc = html
+    .replace(/<script src="https:\/\/cdn\.jsdelivr\.net[^>]*>\s*<\/script>/, stub() + '<script>' + esc(FILES.sdk) + CLOSE)
+    .replace('<script src="../../config.js">' + CLOSE, '<script>' + CONFIG + CLOSE);
+  if (/cdn\.jsdelivr|config\.js"/.test(doc)) throw new Error('live page: script tags not replaced');
+  frame = document.createElement('iframe');
+  frame.style.width = '900px'; frame.style.height = '1200px';
+  await new Promise(res => { frame.onload = res; frame.srcdoc = doc; document.getElementById('frames').appendChild(frame); });
+  return frame.contentWindow;
+}
+const liveRows = w => Array.from(w.document.querySelectorAll('#report tr')).map(tr => ({ id: tr.cells[0].textContent, status: tr.cells[1].textContent, detail: tr.cells[3].textContent }));
+const $ = (w, id) => w.document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function until(cond, ms) {
+  const end = Date.now() + (ms || 8000);
+  while (Date.now() < end) { try { if (cond()) return true; } catch (e) {} await sleep(30); }
+  return false;
+}
+const titles = w => Array.from(w.document.querySelectorAll('#task-list > li.task-item .task-title')).map(e => e.textContent);
+const notice = w => ($(w, 'notice').hidden ? '' : $(w, 'notice-text').textContent);
+const settled = w => w.eval('mode') !== 'loading' && w.eval('listState') === 'ready' && w.eval('pendingIds.size') === 0;
+function fire(el, type) { el.dispatchEvent(new el.ownerDocument.defaultView.Event(type, { bubbles: true })); }
+async function addTaskUi(w, title, priority, deadline) {
+  $(w, 'task-title').value = title; $(w, 'task-priority').value = priority; $(w, 'task-deadline').value = deadline || '';
+  $(w, 'task-form').requestSubmit();
+  await until(() => titles(w).includes(title));
+}
+async function editTaskUi(w, title, changes) {
+  const li = Array.from(w.document.querySelectorAll('#task-list > li.task-item')).find(l => (l.querySelector('.task-title') || {}).textContent === title);
+  li.querySelector('.task-edit').click();
+  const form = w.document.querySelector('.edit-form');
+  const set = (cls, v) => { const el = form.querySelector('.' + cls); el.value = v; fire(el, 'input'); fire(el, 'change'); };
+  if ('title' in changes) set('edit-title', changes.title);
+  if ('priority' in changes) set('edit-priority', changes.priority);
+  if ('deadline' in changes) set('edit-deadline', changes.deadline);
+  if ('status' in changes) set('edit-status', changes.status);
+  if ('periodId' in changes) set('edit-period', changes.periodId);
+  form.requestSubmit();
+  await until(() => !w.document.querySelector('.edit-form') || notice(w) !== '');
+  await until(() => settled(w));
+}
+const periodItem = (w, title) => Array.from(w.document.querySelectorAll('#period-list > li')).find(l => (l.querySelector('strong') || {}).textContent === title);
+
+// ---------- Проверки ----------
+const cases = [];
+const check = (id, name, pass, detail) => {
+  cases.push({ id, name, pass: Boolean(pass), detail: detail === undefined ? '' : (typeof detail === 'string' ? detail : JSON.stringify(detail)) });
+  document.getElementById('out').textContent = 'PROGRESS ' + id;
+};
+const errorsOf = w => w.__errors.filter(e => !/ResizeObserver/.test(e));
+
+try {
+  // ===== База со всеми миграциями =====
+  await freshDb(true);
+  localStorage.clear();
+  storeSession(A);
+  let w = await openApp();
+  await until(() => settled(w) && w.eval('periodsReady'));
+  check('E01', 'Вход A: режим «Аккаунт», email показан, список пуст, блок периодов виден (таблица есть)',
+    $(w, 'auth-mode').textContent === 'Аккаунт' && $(w, 'auth-user-email').textContent === A.email && titles(w).length === 0 && !$(w, 'periods-section').hidden,
+    { badge: $(w, 'auth-mode').textContent, notice: notice(w), stored: w.TechRegCloud.hasStoredSession(), keys: Object.keys(localStorage), http: httpLog.slice(0, 5), errors: errorsOf(w) });
+
+  await addTaskUi(w, 'Задача E2E', 'high', '2026-12-01');
+  let rows = await admin('select id, user_id, title, priority, deadline::text deadline, status, updated_at > created_at touched from public.tasks');
+  check('E02', 'Создание через форму: строка в базе принадлежит A, поля сохранены',
+    rows.length === 1 && rows[0].user_id === A.id && rows[0].title === 'Задача E2E' && rows[0].priority === 'high' && rows[0].deadline === '2026-12-01' && rows[0].status === 'todo', rows);
+  const taskId = rows[0] && rows[0].id;
+
+  await editTaskUi(w, 'Задача E2E', { title: 'Задача E2E — изменена', priority: 'low', deadline: '2026-12-15', status: 'in_progress' });
+  rows = await admin('select title, priority, deadline::text deadline, status, updated_at > created_at touched from public.tasks where id = $1', [taskId]);
+  check('E03', 'Редактирование всех 4 полей через форму: база обновлена (updated_at > created_at), форма закрыта',
+    rows[0] && rows[0].title === 'Задача E2E — изменена' && rows[0].priority === 'low' && rows[0].deadline === '2026-12-15' &&
+    rows[0].status === 'in_progress' && rows[0].touched && !w.document.querySelector('.edit-form') && notice(w) === '', { row: rows[0], notice: notice(w) });
+
+  w = await openApp(); // F5
+  await until(() => settled(w) && titles(w).length === 1);
+  const meta = (w.document.querySelector('#task-list .task-meta') || {}).textContent || '';
+  check('E04', 'Перезагрузка страницы (F5): изменения загружены из базы',
+    w.eval('mode') === 'cloud' && titles(w)[0] === 'Задача E2E — изменена' && meta.indexOf('Низкий') !== -1 && meta.indexOf('15.12.2026') !== -1, { titles: titles(w), meta });
+
+  w.document.querySelector('#task-list .task-checkbox').click();
+  await until(() => settled(w) && w.document.querySelector('#task-list .task-checkbox').checked);
+  rows = await admin('select status from public.tasks where id = $1', [taskId]);
+  check('E05', 'Галочка «Готово»: статус сохранён в базе', rows[0].status === 'done', rows);
+
+  // ----- Рабочие периоды -----
+  $(w, 'period-title').value = 'Сезон 1'; $(w, 'period-start').value = '2026-11-01'; $(w, 'period-active').checked = true;
+  $(w, 'period-form').requestSubmit();
+  await until(() => periodItem(w, 'Сезон 1'));
+  rows = await admin('select title, is_active from public.work_periods');
+  check('E06', 'Период «Сезон 1» создан активным (интерфейс и база)',
+    rows.length === 1 && rows[0].is_active === true && periodItem(w, 'Сезон 1').textContent.indexOf('Активный') !== -1, rows);
+
+  $(w, 'period-title').value = 'Сезон 2'; $(w, 'period-start').value = '2026-12-01'; $(w, 'period-active').checked = true;
+  $(w, 'period-form').requestSubmit();
+  await until(() => notice(w) !== '');
+  rows = await admin('select title, is_active from public.work_periods order by title');
+  check('E07', 'Второй активный период отклонён сервером (23505 -> 409): сообщение, в базе один период',
+    notice(w).indexOf('Активный период уже есть') !== -1 && rows.length === 1, { notice: notice(w), rows });
+
+  $(w, 'period-active').checked = false; $(w, 'period-title').value = 'Сезон 2';
+  $(w, 'period-form').requestSubmit();
+  await until(() => periodItem(w, 'Сезон 2'));
+  periodItem(w, 'Сезон 2').querySelector('.period-toggle').click();
+  await until(() => !w.eval('periodBusy'));
+  rows = await admin('select title from public.work_periods where is_active');
+  check('E08', '«Сделать активным» второй период при уже активном: отклонено сервером, активен только «Сезон 1»',
+    rows.length === 1 && rows[0].title === 'Сезон 1' && notice(w).indexOf('Активный период уже есть') !== -1, { notice: notice(w), rows });
+
+  const s1 = ((await admin("select id from public.work_periods where title = 'Сезон 1'"))[0] || {}).id;
+  await editTaskUi(w, 'Задача E2E — изменена', { periodId: s1 });
+  rows = await admin('select period_id from public.tasks where id = $1', [taskId]);
+  const meta2 = (w.document.querySelector('#task-list .task-meta') || {}).textContent || '';
+  check('E09', 'Задача привязана к периоду через форму редактирования (база и карточка)',
+    rows[0].period_id === s1 && meta2.indexOf('Период: Сезон 1') !== -1, { row: rows[0], meta2 });
+
+  periodItem(w, 'Сезон 1').querySelector('.period-delete').click();
+  await until(() => !w.eval('periodBusy') && notice(w).indexOf('Период не удалён') !== -1);
+  rows = await admin('select count(*)::int n from public.work_periods where id = $1', [s1]);
+  const linked = await admin('select period_id from public.tasks where id = $1', [taskId]);
+  check('E10', 'Удаление периода с задачами отклонено сервером (23503 -> 409): период и ссылка задачи на месте',
+    notice(w).indexOf('нельзя удалить') !== -1 && rows[0].n === 1 && linked[0].period_id === s1, { notice: notice(w), rows, linked });
+
+  await editTaskUi(w, 'Задача E2E — изменена', { periodId: '' });
+  periodItem(w, 'Сезон 1').querySelector('.period-delete').click();
+  await until(() => !periodItem(w, 'Сезон 1'));
+  rows = await admin('select count(*)::int n from public.work_periods where id = $1', [s1]);
+  check('E11', 'После отвязки задачи период удаляется', rows[0].n === 0 && !periodItem(w, 'Сезон 1'), rows);
+
+  // ----- Перенос гостевых задач -----
+  const GUEST = [
+    { id: 'g1', title: 'Гостевая 1', priority: 'high', deadline: '2026-11-30', status: 'todo' },
+    { id: 'g2', title: 'Гостевая 2', priority: 'low', deadline: '', status: 'done' }
+  ];
+  localStorage.setItem(TASKS_KEY, JSON.stringify(GUEST));
+  const guestRaw = localStorage.getItem(TASKS_KEY);
+  w = await openApp();
+  await until(() => settled(w) && !$(w, 'auth-import').hidden);
+  $(w, 'auth-import').click();
+  await until(() => notice(w).indexOf('Перенос завершён') !== -1);
+  await until(() => titles(w).length === 3);
+  rows = await admin("select local_id, title, user_id from public.tasks where local_id is not null order by local_id");
+  check('E12', 'Перенос по кнопке (с подтверждением): 2 задачи в базе у A с local_id, localStorage не изменён',
+    w.__confirms.length === 1 && rows.length === 2 && rows.every(r => r.user_id === A.id) && rows.map(r => r.local_id).join() === 'g1,g2' &&
+    localStorage.getItem(TASKS_KEY) === guestRaw && notice(w).indexOf('Добавлено: 2') !== -1, { notice: notice(w), rows });
+
+  await editTaskUi(w, 'Гостевая 1', { title: 'Гостевая 1 — изменена в аккаунте' });
+  w.hideNotice();
+  $(w, 'auth-import').click();
+  await until(() => notice(w).indexOf('Уже были в аккаунте') !== -1);
+  rows = await admin("select local_id, title, deadline::text deadline from public.tasks where local_id is not null order by local_id");
+  const total = (await admin('select count(*)::int n from public.tasks'))[0].n;
+  check('E13', 'Повторный перенос: дублей нет, изменённая в аккаунте задача не перезаписана',
+    total === 3 && rows.length === 2 && rows[0].title === 'Гостевая 1 — изменена в аккаунте' && rows[0].deadline === '2026-11-30' &&
+    notice(w).indexOf('Уже были в аккаунте: 2') !== -1, { notice: notice(w), rows, total });
+
+  // ----- Удаление -----
+  const delLi = Array.from(w.document.querySelectorAll('#task-list > li.task-item')).find(l => l.querySelector('.task-title').textContent === 'Гостевая 2');
+  delLi.querySelector('.task-delete').click();
+  await until(() => !titles(w).includes('Гостевая 2') && settled(w));
+  rows = await admin("select count(*)::int n from public.tasks where local_id = 'g2'");
+  check('E14', 'Удаление через кнопку (с подтверждением): строки нет в базе', rows[0].n === 0 && !titles(w).includes('Гостевая 2'), rows);
+  check('E15', 'Нет JS-ошибок у пользователя A', errorsOf(w).length === 0, errorsOf(w).join(' | '));
+
+  // ----- Другой пользователь -----
+  const aBefore = await admin('select id, title, priority, deadline::text d, status, period_id from public.tasks order by id');
+  localStorage.removeItem(TASKS_KEY);
+  storeSession(B);
+  w = await openApp();
+  await until(() => settled(w) && w.eval('periodsReady'));
+  check('E16', 'Пользователь B: в списке нет задач и периодов A', titles(w).length === 0 && w.document.querySelectorAll('#period-list strong').length === 0,
+    { titles: titles(w) });
+  const upd = await w.TechRegCloud.updateTask(taskId, { title: 'Взлом B', priority: 'high', deadline: '2030-01-01', status: 'todo' });
+  const del = await w.TechRegCloud.deleteTask(taskId);
+  const aAfter = await admin('select id, title, priority, deadline::text d, status, period_id from public.tasks order by id');
+  check('E17', 'B не может изменить или удалить задачу A по её id (сервер: 0 строк), задачи A не изменились',
+    upd.error && upd.error.kind === 'not_found' && del.error && del.error.kind === 'not_found' && JSON.stringify(aBefore) === JSON.stringify(aAfter),
+    { upd: upd.error, del: del.error });
+  await addTaskUi(w, 'Задача B', 'medium', '');
+  rows = await admin("select user_id from public.tasks where title = 'Задача B'");
+  check('E18', 'B создаёт свою задачу; в базе она принадлежит B', rows.length === 1 && rows[0].user_id === B.id, rows);
+
+  // ----- Истёкшая сессия -----
+  storeSession(A, true);
+  w = await openApp();
+  await until(() => w.eval('mode') === 'guest' && notice(w) !== '', 10000);
+  check('E19', 'Истёкшая сессия, обновление токена отклонено: гостевой режим и сообщение «Сеанс входа истёк»',
+    w.eval('mode') === 'guest' && notice(w).indexOf('Сеанс входа истёк') !== -1 && localStorage.getItem(STORAGE_KEY) === null,
+    { mode: w.eval('mode'), notice: notice(w), auth: httpLog.filter(l => String(l.path).indexOf('token') !== -1).slice(-1) });
+
+  // ===== Страницы проверки реального Supabase: логика на имитации =====
+  const bTask = (await admin("select id from public.tasks where user_id = $1 limit 1", [B.id]))[0].id;
+  const tasksBefore = await admin('select id, title, status, deadline::text d from public.tasks order by id');
+  storeSession(A);
+  w = await openLivePage(FILES.liveCheck);
+  w.document.getElementById('foreign-id').value = bTask;
+  w.document.getElementById('run').click();
+  await until(() => !w.document.getElementById('out').hidden, 15000);
+  let lr = liveRows(w);
+  const tasksAfter = await admin('select id, title, status, deadline::text d from public.tasks order by id');
+  const leftovers = await admin("select count(*)::int n from public.tasks where title like '[live-check]%'");
+  const leftP = await admin("select count(*)::int n from public.work_periods where title like '[live-check]%'");
+  check('E21', 'tests/live/live-check.html (на имитации): L00–L10 PASS, временные данные удалены, чужая и свои задачи не изменены',
+    lr.length === 11 && lr.every(r => r.status === 'PASS') && leftovers[0].n === 0 && leftP[0].n === 0 &&
+    JSON.stringify(tasksBefore) === JSON.stringify(tasksAfter), { rows: lr, leftovers, leftP });
+
+  w = await openLivePage(FILES.authCheck);
+  w.document.getElementById('b-identities').click();
+  await until(() => liveRows(w).length >= 3, 10000);
+  lr = liveRows(w);
+  check('E22', 'tests/live/auth-check.html (на имитации): A1 сессия, A2 одна запись, A3 без Google — SKIP',
+    lr.length === 3 && lr[0].status === 'PASS' && lr[1].status === 'PASS' && lr[2].status === 'SKIP', lr);
+
+  // Два аккаунта: шаг 1 под A, шаг 2 под B, шаг 3 под A
+  const click = async (w, id, rowsBefore) => { w.document.getElementById(id).click(); await until(() => liveRows(w).length > rowsBefore && !w.document.getElementById(id).disabled, 15000); };
+  storeSession(A);
+  w = await openLivePage(FILES.liveCheck);
+  await click(w, 'x-prepare', 0);
+  const xdata = w.document.getElementById('x-data').value;
+  const step1 = liveRows(w);
+  storeSession(B);
+  w = await openLivePage(FILES.liveCheck);
+  w.document.getElementById('x-data').value = xdata;
+  await click(w, 'x-attack', 0);
+  await until(() => liveRows(w).length >= 9, 10000);
+  const step2 = liveRows(w);
+  storeSession(A);
+  w = await openLivePage(FILES.liveCheck);
+  w.document.getElementById('x-data').value = xdata;
+  await click(w, 'x-cleanup', 0);
+  await until(() => liveRows(w).length >= 2, 10000);
+  const step3 = liveRows(w);
+  const leftA = await admin("select (select count(*)::int from public.tasks where title like '[live-check%') t, (select count(*)::int from public.work_periods where title like '[live-check%') p");
+  const all = step1.concat(step2, step3);
+  check('E23', 'tests/live/live-check.html, два аккаунта (на имитации): X1–X11 PASS, B не получает доступ к данным A, данные удалены',
+    all.length === 11 && all.every(r => r.status === 'PASS') && leftA[0].t === 0 && leftA[0].p === 0, { all, leftA });
+
+  // ===== База без миграции периодов (как рабочая база сейчас) =====
+  await freshDb(false);
+  localStorage.clear();
+  storeSession(A);
+  w = await openApp();
+  await until(() => settled(w));
+  await sleep(300);
+  await addTaskUi(w, 'Без периодов', 'medium', '2026-12-10');
+  await editTaskUi(w, 'Без периодов', { title: 'Без периодов — изменена', deadline: '2026-12-20' });
+  rows = await admin('select title, deadline::text deadline from public.tasks');
+  check('E20', 'База без миграции 20261116090000: блок периодов скрыт, создание и редактирование (со сроком) работают',
+    w.getComputedStyle($(w, 'periods-section')).display === 'none' && w.getComputedStyle($(w, 'task-period-field')).display === 'none' && rows.length === 1 &&
+    rows[0].title === 'Без периодов — изменена' && rows[0].deadline === '2026-12-20' && errorsOf(w).length === 0,
+    { rows, errors: errorsOf(w), notice: notice(w) });
+
+  // ===== WhatsApp: интерфейс -> request_whatsapp_code -> webhook (подпись Twilio) -> whatsapp_links =====
+  // Настоящие: приложение и supabase-js, миграция 20261116120000, код webhook (core.js).
+  // ИМИТАЦИЯ: Twilio (запрос формирует тест, подпись — core.computeSignature, которая сверена
+  // с эталоном Twilio и с Python в tests/webhook), вызов функции базы ролью service_role.
+  await freshDb(false);
+  await locked(async () => { await db.exec("reset role; select set_config('request.jwt.claims', '', false);"); await db.exec(FILES.m4); });
+  const core = await import('/supabase/functions/whatsapp-webhook/core.js');
+  const WA_CONFIG = CONFIG.replace(' };', ", whatsappVerifyEnabled: true, whatsappNumber: '+14155238886' };");
+  const HOOK = { authToken: 'e2e-test-token-not-real', accountSid: 'AC' + '0'.repeat(32),
+    publicUrl: 'https://' + HOST + '/functions/v1/whatsapp-webhook', whatsappNumber: 'whatsapp:+14155238886' };
+  const asServiceRole = (sql, params) => locked(async () => {
+    try {
+      await db.exec("reset role; select set_config('request.jwt.claims', '', false); set role service_role;");
+      return (await db.query(sql, params)).rows[0].r;
+    } finally {
+      await db.exec("reset role; select set_config('request.jwt.claims', '', false);");
+    }
+  });
+  const hookDeps = {
+    consume: (sid, from, bodyText) => asServiceRole('select public.consume_whatsapp_code($1, $2, $3) as r', [sid, from, bodyText]),
+    // ИМИТАЦИЯ auth.admin.updateUserById (настоящий вызов через supabase-js проверен в tests/webhook, W04, W19–W22):
+    // как Supabase — номер без «+», уникален
+    authLinkPhone: async (userId, phone) => {
+      try {
+        const r = await admin('update auth.users set phone = $2, phone_confirmed_at = now() where id = $1 returning id', [userId, phone.slice(1)]);
+        return r.length ? { ok: true } : { ok: false, error: 'auth_error' };
+      } catch (e) {
+        return { ok: false, error: e.code === '23505' ? 'phone_exists' : 'auth_error' };
+      }
+    },
+    finish: (sid, ok, error) => asServiceRole('select public.finish_whatsapp_link($1, $2, $3) as r', [sid, ok, error])
+  };
+  async function twilioPost(fields, signWith) {
+    const pairs = Object.entries(fields);
+    const signature = await core.computeSignature(signWith || HOOK.authToken, HOOK.publicUrl, pairs);
+    const bodyText = new URLSearchParams(pairs).toString();
+    return core.handleWebhook({ method: 'POST', bodyText,
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Twilio-Signature': signature } }, HOOK, hookDeps);
+  }
+  localStorage.clear();
+  storeSession(A);
+  w = await openApp(WA_CONFIG);
+  await until(() => settled(w) && !$(w, 'auth-wa').hidden);
+  $(w, 'auth-wa-input').value = '+7 999 123-45-67';
+  $(w, 'auth-wa-request').click();
+  await until(() => !$(w, 'auth-wa-pending').hidden || notice(w) !== '');
+  const waCode = $(w, 'auth-wa-code').textContent;
+  const codeRows = await admin('select user_id, phone, code_hash from whatsapp_private.codes');
+  const msg = { MessageSid: 'SM' + 'e2e'.padStart(32, '0'), AccountSid: HOOK.accountSid, From: 'whatsapp:+79991234567',
+    To: 'whatsapp:+14155238886', Body: waCode, NumMedia: '0' };
+  const forged = await twilioPost(Object.assign({}, msg, { MessageSid: 'SM' + 'f0f'.padStart(32, '0') }), 'wrong-token');
+  const linksAfterForged = await admin('select count(*)::int n from public.whatsapp_links');
+  const ask = await twilioPost(msg);                                   // код -> только запрос согласия
+  const linksAfterCode = await admin('select count(*)::int n from public.whatsapp_links');
+  const hook = await twilioPost(Object.assign({}, msg, { MessageSid: 'SM' + 'e2ea'.padStart(32, '0'), Body: 'ДА' }));
+  $(w, 'auth-wa-check').click();
+  await until(() => $(w, 'auth-wa-status').textContent.indexOf('подтверждён') !== -1);
+  const links = await admin('select user_id, phone from public.whatsapp_links');
+  const users = await admin('select count(*)::int n, count(phone)::int p from auth.users');
+  const aAuth = await admin('select phone, phone_confirmed_at is not null c from auth.users where id = $1', [A.id]);
+  check('E24', 'WhatsApp от интерфейса до базы: код выдан для +79991234567 (в базе только хеш), поддельная подпись — 403, ' +
+    'код — только запрос согласия со скрытым email, «ДА» — номер привязан к A и стал подтверждённым способом входа A в Auth, интерфейс показывает «подтверждён», новых пользователей нет',
+    /^TR-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(waCode) && codeRows.length === 1 && codeRows[0].user_id === A.id && codeRows[0].phone === '+79991234567' &&
+    !codeRows[0].code_hash.includes(waCode) && forged.status === 403 && linksAfterForged[0].n === 0 &&
+    ask.result && ask.result.status === 'awaiting_consent' && ask.body.includes('a***@t***.local') && linksAfterCode[0].n === 0 &&
+    hook.status === 200 && hook.result && hook.result.status === 'linked' && links.length === 1 && links[0].user_id === A.id &&
+    $(w, 'auth-wa-status').textContent === 'WhatsApp +79991234567 подтверждён и привязан к аккаунту.' &&
+    users[0].n === 2 && users[0].p === 1 && aAuth[0].phone === '79991234567' && aAuth[0].c === true && errorsOf(w).length === 0,
+    { code: waCode ? 'выдан' : 'нет', notice: notice(w), forged: forged.status, hook: hook.status + ' ' + hook.outcome, links, users, status: $(w, 'auth-wa-status').textContent, errors: errorsOf(w) });
+
+  const replay = await twilioPost(msg);
+  const inbound = await admin('select count(*)::int n from whatsapp_private.inbound_messages where message_sid = $1', [msg.MessageSid]);
+  localStorage.clear();
+  storeSession(B);
+  w = await openApp(WA_CONFIG);
+  await until(() => settled(w) && !$(w, 'auth-wa').hidden);
+  await until(() => $(w, 'auth-wa-status').textContent !== '');
+  await sleep(200);
+  const bSees = await locked(async () => {
+    await db.exec("reset role; select set_config('request.jwt.claims', '" + JSON.stringify({ sub: B.id, role: 'authenticated' }) + "', false); set role authenticated;");
+    try { return (await db.query('select count(*)::int n from public.whatsapp_links')).rows[0].n; }
+    finally { await db.exec("reset role; select set_config('request.jwt.claims', '', false);"); }
+  });
+  check('E25', 'Повтор того же подписанного сообщения не выполняется второй раз; пользователь B не видит привязку A (RLS), в интерфейсе B — «не привязан»',
+    replay.status === 200 && replay.result && replay.result.duplicate === true && inbound[0].n === 1 &&
+    bSees === 0 && $(w, 'auth-wa-status').textContent === 'WhatsApp не привязан.' && errorsOf(w).length === 0,
+    { replay: replay.result, inbound, bSees, status: $(w, 'auth-wa-status').textContent, errors: errorsOf(w) });
+
+  // ===== Один user_id для email, телефона и Google =====
+  // Настоящие: приложение (cloud.js: signInWithOtp с shouldCreateUser: false, verifyOtp type sms) и supabase-js.
+  // ИМИТАЦИЯ Supabase Auth (как в рабочем проекте): /auth/v1/otp для неизвестного номера при
+  // create_user: false — 422 otp_disabled «Signups not allowed for otp» (ответ рабочего проекта
+  // 16.11.2026, docs/phone-twilio-check-2026-11-16.md); при create_user: true — новый пользователь.
+  const LOGIN_CONFIG = WA_CONFIG.replace(' };', ', phoneLoginEnabled: true };');
+  await admin("insert into public.tasks (user_id, title, priority, status) values ($1, 'Задача A (вход по телефону)', 'medium', 'todo')", [A.id]);
+  const usersBeforeLogin = (await admin('select count(*)::int n from auth.users'))[0].n;
+  localStorage.clear();
+  w = await openApp(LOGIN_CONFIG);
+  await until(() => w.eval('mode') === 'guest' && !$(w, 'auth-phone-login').hidden);
+  $(w, 'auth-login-phone').value = '+7 999 123-45-67';
+  $(w, 'auth-login-send').click();
+  await until(() => !$(w, 'auth-login-code-row').hidden || notice(w) !== '');
+  const otpReq = otpLog[otpLog.length - 1] || {};
+  $(w, 'auth-login-code').value = '123456';
+  $(w, 'auth-login-verify').click();
+  await until(() => w.eval('mode') === 'cloud' && settled(w));
+  await until(() => titles(w).includes('Задача A (вход по телефону)'));
+  const usersAfterLogin = (await admin('select count(*)::int n from auth.users'))[0].n;
+  check('E26', 'Вход по номеру, подтверждённому через WhatsApp: запрос кода с create_user: false, вход в ТОТ ЖЕ аккаунт A (user_id как при входе по email), видны задачи A, новых пользователей нет',
+    otpReq.phone === '+79991234567' && otpReq.create_user === false && w.eval('mode') === 'cloud' &&
+    w.eval('currentUser.id') === A.id && titles(w).includes('Задача A (вход по телефону)') &&
+    usersAfterLogin === usersBeforeLogin && errorsOf(w).length === 0,
+    { otpReq, mode: w.eval('mode'), user: w.eval('currentUser && currentUser.id'), titles: titles(w), usersBeforeLogin, usersAfterLogin, notice: notice(w), errors: errorsOf(w) });
+
+  localStorage.clear();
+  w = await openApp(LOGIN_CONFIG);
+  await until(() => w.eval('mode') === 'guest' && !$(w, 'auth-phone-login').hidden);
+  $(w, 'auth-login-phone').value = '+79990000077';
+  $(w, 'auth-login-send').click();
+  await until(() => notice(w) !== '');
+  const otpUnknown = otpLog[otpLog.length - 1] || {};
+  const usersAfterUnknown = await admin("select count(*)::int n, count(*) filter (where phone = '79990000077')::int p from auth.users");
+  check('E27', 'Вход по номеру, не привязанному ни к одному аккаунту: отказ «не привязан», новый пользователь НЕ создан, остаётся гостевой режим',
+    otpUnknown.phone === '+79990000077' && otpUnknown.create_user === false && notice(w).indexOf('не привязан ни к одному аккаунту') !== -1 &&
+    usersAfterUnknown[0].n === usersBeforeLogin && usersAfterUnknown[0].p === 0 && w.eval('mode') === 'guest' && !w.TechRegCloud.hasStoredSession(),
+    { otpUnknown, users: usersAfterUnknown, notice: notice(w), mode: w.eval('mode') });
+
+  // Google — ИМИТАЦИЯ правила Supabase (автоматическое связывание по подтверждённому email);
+  // в рабочем проекте Google не настроен и не проверялся.
+  async function googleSignIn(email) {
+    let u = await admin('select id from auth.users where lower(email) = lower($1) and email_confirmed_at is not null', [email]);
+    if (!u.length) {
+      u = await admin('insert into auth.users (id, email, email_confirmed_at) values (gen_random_uuid(), $1, now()) returning id', [email]);
+    }
+    await admin('insert into auth.sessions (id, user_id) values ($1, $1) on conflict do nothing', [u[0].id]);
+    await admin("insert into auth.identities (user_id, provider, provider_id, identity_data) values ($1, 'google', $2, $3::jsonb)",
+      [u[0].id, 'google-' + email, JSON.stringify({ email, email_verified: true })]);
+    return u[0].id;
+  }
+  const googleA = await googleSignIn(A.email);
+  const googleG = await googleSignIn('g@test.local');
+  const G = { id: googleG, email: 'g@test.local' };
+  localStorage.clear();
+  storeSession(G);
+  w = await openApp(WA_CONFIG);
+  await until(() => settled(w) && !$(w, 'auth-wa').hidden);
+  $(w, 'auth-wa-input').value = '+79991234567';           // номер уже принадлежит A
+  $(w, 'auth-wa-request').click();
+  await until(() => !$(w, 'auth-wa-pending').hidden || notice(w) !== '');
+  const gCode = $(w, 'auth-wa-code').textContent;
+  const gHook = await twilioPost({ MessageSid: 'SM' + 'e2e6'.padStart(32, '0'), AccountSid: HOOK.accountSid, From: 'whatsapp:+79991234567',
+    To: 'whatsapp:+14155238886', Body: gCode, NumMedia: '0' });
+  $(w, 'auth-wa-check').click();
+  await sleep(300);
+  const ids = await admin("select u.id, u.phone, array_agg(i.provider order by i.provider) providers from auth.users u left join auth.identities i on i.user_id = u.id group by u.id, u.phone");
+  const rowA = ids.find(r => r.id === A.id) || {}, rowG = ids.find(r => r.id === G.id) || {};
+  const gLinks = await admin('select count(*)::int n from public.whatsapp_links where user_id = $1', [G.id]);
+  check('E28', 'Google по тому же email — тот же user_id A (email, Google и телефон у одной записи); другой аккаунт (G) не может забрать номер A: taken, Auth A и G не изменены',
+    googleA === A.id && googleG !== A.id && rowA.phone === '79991234567' && String(rowA.providers).includes('google') &&
+    /^TR-/.test(gCode) && gHook.status === 200 && gHook.result && gHook.result.status === 'taken' && gHook.body.includes('другому аккаунту') &&
+    rowG.phone === null && gLinks[0].n === 0 && $(w, 'auth-wa-status').textContent.indexOf('подтверждён') === -1 && errorsOf(w).length === 0,
+    { googleA, googleG, rowA, rowG, hook: gHook.status + ' ' + (gHook.result && gHook.result.status), status: $(w, 'auth-wa-status').textContent, errors: errorsOf(w) });
+
+  // ===== Отвязка номера через интерфейс (настоящая функция unlink_whatsapp в PGlite) =====
+  await admin("insert into auth.identities (user_id, provider, provider_id, identity_data) values ($1, 'phone', '79991234567', '{}'::jsonb) on conflict do nothing", [A.id]);
+  localStorage.clear();
+  storeSession(A);
+  w = await openApp(LOGIN_CONFIG);
+  await until(() => settled(w) && $(w, 'auth-wa-status').textContent.indexOf('подтверждён и привязан') !== -1);
+  const unlinkVisible = !$(w, 'auth-wa-unlink').hidden;
+  $(w, 'auth-wa-unlink').click();
+  await until(() => notice(w).indexOf('отвязан') !== -1 || notice(w).indexOf('не отвязан') !== -1);
+  const afterUnlink = await admin("select (select phone from auth.users where id = $1) phone, (select count(*)::int from public.whatsapp_links where user_id = $1) links, (select string_agg(provider, ',' order by provider) from auth.identities where user_id = $1) providers, (select email from auth.users where id = $1) email", [A.id]);
+  const usersBeforeRelogin = (await admin('select count(*)::int n from auth.users'))[0].n;
+  localStorage.clear();
+  w = await openApp(LOGIN_CONFIG);
+  await until(() => w.eval('mode') === 'guest' && !$(w, 'auth-phone-login').hidden);
+  $(w, 'auth-login-phone').value = '+79991234567';
+  $(w, 'auth-login-send').click();
+  await until(() => notice(w) !== '');
+  const relogin = notice(w);
+  const usersAfterRelogin = (await admin('select count(*)::int n from auth.users'))[0].n;
+  check('E29', 'Отвязка через интерфейс: привязка, номер и identity «phone» A удалены, email и Google A остаются; вход по этому номеру больше не работает, новый пользователь не создаётся',
+    unlinkVisible && afterUnlink[0].phone === null && afterUnlink[0].links === 0 && afterUnlink[0].providers === 'google' && afterUnlink[0].email === A.email &&
+    relogin.indexOf('не привязан ни к одному аккаунту') !== -1 && usersAfterRelogin === usersBeforeRelogin && w.eval('mode') === 'guest' &&
+    errorsOf(w).length === 0,
+    { unlinkVisible, afterUnlink, relogin, usersBeforeRelogin, usersAfterRelogin, errors: errorsOf(w) });
+
+  // ===== Роли: пользователь и админ (миграция 20261118100000) =====
+  // Настоящие: приложение, supabase-js, PostgreSQL и функции миграции; ИМИТАЦИЯ — HTTP-слой PostgREST.
+  await admin("insert into public.tasks (user_id, title, priority, status) values ($1, 'Задача B (роли)', 'high', 'todo')", [B.id]);
+  localStorage.clear();
+  storeSession(A);
+  w = await openApp(CONFIG);
+  await until(() => settled(w));
+  await sleep(300);
+  check('E30', 'База без миграции ролей (как рабочая сейчас): вход A работает, свои задачи видны, блок «Админ: все задачи» скрыт, сообщений об ошибке нет',
+    w.eval('mode') === 'cloud' && titles(w).includes('Задача A (вход по телефону)') && !titles(w).includes('Задача B (роли)') &&
+    $(w, 'admin-section').hidden && notice(w) === '' && errorsOf(w).length === 0,
+    { mode: w.eval('mode'), titles: titles(w), notice: notice(w), errors: errorsOf(w) });
+
+  await locked(async () => { await db.exec("reset role; select set_config('request.jwt.claims', '', false);"); await db.exec(FILES.m5); });
+  const assigned = await admin(`update public.profiles
+      set role = 'admin'
+      where id = (select id from auth.users where email = '${A.email}')
+      returning id, role`);
+  localStorage.clear();
+  storeSession(A);
+  w = await openApp(CONFIG);
+  await until(() => settled(w) && !$(w, 'admin-section').hidden && w.document.querySelectorAll('#admin-list .admin-item').length > 0);
+  const adminText = $(w, 'admin-list').textContent;
+  check('E31', 'Админ A (назначен SQL владельца): блок «Админ: все задачи» показывает задачу B с почтой B; личный список A — без задач B',
+    assigned.length === 1 && assigned[0].role === 'admin' && !$(w, 'admin-section').hidden &&
+    adminText.includes('Задача B (роли)') && adminText.includes(B.email) && adminText.includes('Задача A (вход по телефону)') &&
+    !titles(w).includes('Задача B (роли)') && titles(w).includes('Задача A (вход по телефону)') && errorsOf(w).length === 0,
+    { assigned, admin: adminText.slice(0, 300), own: titles(w), errors: errorsOf(w) });
+
+  localStorage.clear();
+  storeSession(B);
+  w = await openApp(CONFIG);
+  await until(() => settled(w));
+  await sleep(300);
+  const bToken = jwtFor(B, Math.floor(Date.now() / 1000) + 3600);
+  const hdr = { 'Content-Type': 'application/json', apikey: 'sb_publishable_E2E_TEST_ONLY', Authorization: 'Bearer ' + bToken };
+  const listResp = await pgrest('https://' + HOST + '/rest/v1/rpc/admin_list_tasks', { method: 'POST', headers: hdr, body: '{}' });
+  const listBody = await listResp.json();
+  const selfAdmin = await pgrest('https://' + HOST + '/rest/v1/profiles?id=eq.' + B.id, { method: 'PATCH', headers: hdr, body: JSON.stringify({ role: 'admin' }) });
+  const selfBody = await selfAdmin.json();
+  const roleB = await admin('select role from public.profiles where id = $1', [B.id]);
+  check('E32', 'Пользователь B: блок админа скрыт; ПРЯМОЙ HTTP-запрос rpc/admin_list_tasks — 403 (42501); PATCH profiles role=admin — 403 (42501), роль B осталась user',
+    $(w, 'admin-section').hidden && listResp.status === 403 && listBody.code === '42501' &&
+    selfAdmin.status === 403 && selfBody.code === '42501' && roleB[0].role === 'user' && errorsOf(w).length === 0,
+    { hidden: $(w, 'admin-section').hidden, list: listResp.status + ' ' + listBody.code, self: selfAdmin.status + ' ' + selfBody.code, roleB, errors: errorsOf(w) });
+
+  const newUser = await admin("insert into auth.users (id, email, email_confirmed_at) values (gen_random_uuid(), 'new@test.local', now()) returning id");
+  const newRole = await admin('select role from public.profiles where id = $1', [newUser[0].id]);
+  check('E33', 'Новый пользователь после миграции получает профиль с ролью user', newRole.length === 1 && newRole[0].role === 'user', newRole);
+
+  // ===== Настройки напоминаний в аккаунте (миграция 20261125090000) =====
+  // Настоящие: приложение, supabase-js, PostgreSQL, RLS и права миграции; ИМИТАЦИЯ — HTTP-слой.
+  const day = n => { const x = new Date(); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+  const dueNames = w => Array.from(w.document.querySelectorAll('.due-name')).map(e => e.textContent);
+  const unavailable = w => ($(w, 'settings-unavailable').hidden ? '' : $(w, 'settings-unavailable').textContent);
+  const formMsg = w => $(w, 'settings-message').textContent;
+  const checks = w => ['in-app', 'email', 'd3', 'd1', 'd0', 'overdue'].map(n => ($(w, 'set-' + n).checked ? 1 : 0)).join('');
+  const toggle = (w, name, value) => { const el = $(w, 'set-' + name); if (el.checked !== value) el.click(); };
+  const buttonIn = (w, id, label) => Array.from($(w, id).querySelectorAll('button')).find(b => b.textContent === label);
+  const settingsRows = () => admin('select user_id, in_app, email, d3, d1, d0, overdue, updated_at from public.reminder_settings order by user_id');
+  const rowOf = async id => (await settingsRows()).find(r => r.user_id === id) || null;
+  const flags = r => r ? [r.in_app, r.email, r.d3, r.d1, r.d0, r.overdue].map(v => (v ? 1 : 0)).join('') : 'нет строки';
+  // Данные приложения в localStorage (ключ сессии Auth начинается не с techreg)
+  const appStorage = () => JSON.stringify(Object.keys(localStorage).filter(k => k.indexOf('techreg') === 0).sort().map(k => [k, localStorage.getItem(k)]));
+  async function openAccount(user) {
+    localStorage.clear();
+    localStorage.setItem(TASKS_KEY, JSON.stringify([{ id: 'g1', title: 'Гостевая', priority: 'low', deadline: day(0), status: 'todo' }]));
+    localStorage.setItem('techreg-reminder-settings', JSON.stringify({ in_app: false }));
+    storeSession(user);
+    const win = await openApp(CONFIG);
+    await until(() => settled(win) && win.eval('accountSettingsState') !== 'loading');
+    return win;
+  }
+  async function openSettings(win) { $(win, 'due-settings').click(); await sleep(30); }
+  async function save(win) {
+    $(win, 'settings-save').click();
+    await until(() => !win.eval('settingsSaving'));
+    await sleep(30);
+  }
+
+  await admin('delete from public.tasks');
+  await admin("insert into public.tasks (user_id, title, priority, deadline, status) values ($1, 'A сегодня', 'high', $2, 'todo'), ($1, 'A через 3 дня', 'low', $3, 'todo'), ($4, 'B сегодня', 'low', $2, 'todo')",
+    [A.id, day(0), day(3), B.id]);
+
+  w = await openAccount(A);
+  await openSettings(w);
+  check('E34', 'База без миграции напоминаний (как рабочая сейчас): блок работает на значениях по умолчанию, вместо формы — «не включены на сервере», сообщений об ошибке нет',
+    w.eval('accountSettingsState') === 'unsupported' && JSON.stringify(dueNames(w)) === JSON.stringify(['A сегодня', 'A через 3 дня']) &&
+    $(w, 'settings-form').hidden && unavailable(w).indexOf('не включены на сервере') !== -1 && notice(w) === '' && errorsOf(w).length === 0,
+    { state: w.eval('accountSettingsState'), names: dueNames(w), text: unavailable(w), notice: notice(w), errors: errorsOf(w) });
+
+  await locked(async () => { await db.exec("reset role; select set_config('request.jwt.claims', '', false);"); await db.exec(FILES.m6); });
+
+  w = await openAccount(A);
+  const storageBefore = appStorage();
+  await openSettings(w);
+  const rowsAtStart = (await settingsRows()).length;
+  check('E35', 'После миграции, строки нет: форма со значениями по умолчанию (не гостевыми), письма доступны, email аккаунта показан; без сохранения строка не создаётся',
+    w.eval('accountSettingsState') === 'ready' && !$(w, 'settings-form').hidden && checks(w) === '111111' && !$(w, 'settings-mail').disabled &&
+    $(w, 'settings-mail-lock').hidden && $(w, 'set-email-address').textContent === A.email && rowsAtStart === 0,
+    { state: w.eval('accountSettingsState'), checks: checks(w), email: $(w, 'set-email-address').textContent, rowsAtStart });
+
+  toggle(w, 'd3', false); toggle(w, 'email', false);
+  let release; net.gate = new Promise(r => { release = r; });
+  $(w, 'settings-save').click();
+  await sleep(100);
+  const during = { msg: formMsg(w), disabled: $(w, 'settings-save').disabled && $(w, 'set-d3').disabled, names: dueNames(w), rows: (await settingsRows()).length };
+  $(w, 'settings-form').requestSubmit(); // второе «Сохранить», пока первое в пути
+  net.gate = null; release();
+  await until(() => !w.eval('settingsSaving'));
+  let savedRows = await settingsRows();
+  check('E36', 'Сохранение: пока сервер не ответил — «Сохраняем…», кнопка и флажки недоступны, блок прежний; после ответа — «сохранены», в базе одна строка A, блок по новым настройкам',
+    during.msg === 'Сохраняем…' && during.disabled && during.names.length === 2 && during.rows === 0 &&
+    formMsg(w).indexOf('Настройки сохранены.') === 0 && !$(w, 'settings-save').disabled && savedRows.length === 1 && flags(savedRows[0]) === '100111' &&
+    savedRows[0].user_id === A.id && JSON.stringify(dueNames(w)) === JSON.stringify(['A сегодня']) && errorsOf(w).length === 0,
+    { during, msg: formMsg(w), rows: savedRows, names: dueNames(w), errors: errorsOf(w) });
+
+  toggle(w, 'd1', false);
+  $(w, 'settings-save').click(); $(w, 'settings-save').click();
+  await until(() => !w.eval('settingsSaving'));
+  savedRows = await settingsRows();
+  check('E37', 'Повторное и двойное «Сохранить»: та же одна строка, значения обновлены',
+    savedRows.length === 1 && flags(savedRows[0]) === '100011' && formMsg(w).indexOf('Настройки сохранены.') === 0, { rows: savedRows, msg: formMsg(w) });
+
+  w = await openApp(CONFIG); // F5
+  await until(() => settled(w) && w.eval('accountSettingsState') === 'ready');
+  await openSettings(w);
+  check('E38', 'Перезагрузка страницы: настройки прочитаны из базы, блок их учитывает',
+    checks(w) === '100011' && JSON.stringify(dueNames(w)) === JSON.stringify(['A сегодня']), { checks: checks(w), names: dueNames(w) });
+
+  toggle(w, 'd3', true);
+  net.fail = true;
+  await save(w);
+  const failed = { msg: formMsg(w), row: flags(await rowOf(A.id)), names: dueNames(w), form: checks(w), retry: Boolean(buttonIn(w, 'settings-message', 'Повторить')) };
+  net.fail = false;
+  if (failed.retry) buttonIn(w, 'settings-message', 'Повторить').click();
+  await until(() => !w.eval('settingsSaving') && formMsg(w).indexOf('сохранены') !== -1);
+  check('E39', 'Сбой сети при сохранении: ошибка с «Повторить», в базе и в блоке прежние настройки, выбранное на форме не потеряно; «Повторить» после восстановления сохраняет',
+    failed.msg.indexOf('Не удалось сохранить настройки. Они остались прежними.') === 0 && failed.msg.indexOf('Нет связи') !== -1 && failed.retry &&
+    failed.row === '100011' && failed.names.length === 1 && failed.form === '101011' &&
+    flags(await rowOf(A.id)) === '101011' && dueNames(w).length === 2 && errorsOf(w).length === 0,
+    { failed, after: flags(await rowOf(A.id)), names: dueNames(w), errors: errorsOf(w) });
+
+  net.fail = true;
+  w = await openApp(CONFIG);
+  await until(() => settled(w) && w.eval('accountSettingsState') !== 'loading', 30000);
+  await openSettings(w);
+  const loadFail = { state: w.eval('accountSettingsState'), text: unavailable(w), form: $(w, 'settings-form').hidden, names: dueNames(w) };
+  $(w, 'settings-form').requestSubmit();
+  net.fail = false;
+  const retryLoad = buttonIn(w, 'settings-unavailable', 'Повторить');
+  if (retryLoad) retryLoad.click();
+  await until(() => w.eval('accountSettingsState') === 'ready');
+  check('E40', 'Сбой сети при загрузке настроек: блок работает по умолчанию, формы нет (нечем затереть сохранённое), ошибка с «Повторить»; после повтора — настройки из базы',
+    loadFail.state === 'error' && loadFail.text.indexOf('Не удалось загрузить настройки') !== -1 && loadFail.form && loadFail.names.length === 2 &&
+    checks(w) === '101011' && !$(w, 'settings-form').hidden && flags(await rowOf(A.id)) === '101011' && errorsOf(w).length === 0,
+    { loadFail, checks: checks(w), errors: errorsOf(w) });
+
+  check('E41', 'Режим «Аккаунт»: гостевые задачи и настройки в localStorage не изменились ни при чтении, ни при сохранении, ни при сбоях',
+    appStorage() === storageBefore, { before: storageBefore, after: appStorage() });
+
+  const rowA1 = await rowOf(A.id);
+  w = await openAccount(B);
+  await openSettings(w);
+  const bStart = { checks: checks(w), names: dueNames(w) };
+  toggle(w, 'overdue', false);
+  await save(w);
+  const bHdr = { 'Content-Type': 'application/json', apikey: 'sb_publishable_E2E_TEST_ONLY', Authorization: 'Bearer ' + jwtFor(B, Math.floor(Date.now() / 1000) + 3600) };
+  const bRead = await (await pgrest('https://' + HOST + '/rest/v1/reminder_settings?select=user_id', { method: 'GET', headers: bHdr })).json();
+  const bPatch = await (await pgrest('https://' + HOST + '/rest/v1/reminder_settings?user_id=eq.' + A.id + '&select=user_id', { method: 'PATCH', headers: bHdr, body: JSON.stringify({ d0: false }) })).json();
+  const bInsert = await pgrest('https://' + HOST + '/rest/v1/reminder_settings?select=user_id', { method: 'POST', headers: bHdr, body: JSON.stringify({ user_id: A.id }) });
+  const rowA2 = await rowOf(A.id);
+  check('E42', 'Пользователь B: видит свои значения по умолчанию, а не A; сохраняет свою строку; прямыми запросами не читает и не меняет строку A, вставить за A — 403',
+    bStart.checks === '111111' && JSON.stringify(bStart.names) === JSON.stringify(['B сегодня']) && flags(await rowOf(B.id)) === '111110' &&
+    bRead.length === 1 && bRead[0].user_id === B.id && Array.isArray(bPatch) && bPatch.length === 0 && bInsert.status === 403 &&
+    JSON.stringify(rowA1) === JSON.stringify(rowA2) && errorsOf(w).length === 0,
+    { bStart, bRead, bPatch, insert: bInsert.status, rowA1, rowA2, errors: errorsOf(w) });
+
+  await admin('revoke update (in_app, email, d3, d1, d0, overdue) on table public.reminder_settings from authenticated');
+  toggle(w, 'd1', false);
+  await save(w);
+  const loginButton = buttonIn(w, 'settings-unavailable', 'Войти');
+  const denied = { state: w.eval('accountSettingsState'), text: unavailable(w), form: $(w, 'settings-form').hidden, row: flags(await rowOf(B.id)), login: Boolean(loginButton) };
+  if (loginButton) loginButton.click();
+  await until(() => w.eval('mode') === 'guest' && !$(w, 'auth-form').hidden);
+  await sleep(100);
+  check('E43', 'Сервер отказал в доступе (42501): «Войдите, чтобы менять настройки», формы нет, база не изменена; «Войти» выходит из аккаунта и ставит курсор в email',
+    denied.state === 'denied' && denied.text.indexOf('Войдите, чтобы менять настройки.') === 0 && denied.form && denied.login && denied.row === '111110' &&
+    w.eval('mode') === 'guest' && w.document.activeElement === $(w, 'auth-email') && errorsOf(w).length === 0,
+    { denied, mode: w.eval('mode'), focus: w.document.activeElement && w.document.activeElement.id, errors: errorsOf(w) });
+  await admin('grant update (in_app, email, d3, d1, d0, overdue) on table public.reminder_settings to authenticated');
+
+  await admin('delete from public.reminder_settings');
+  w = await openAccount(A);
+  await openSettings(w);
+  toggle(w, 'd0', false);
+  // Другая вкладка создаёт строку между попыткой изменить и вставкой
+  net.beforeInsert = () => admin('insert into public.reminder_settings (user_id) values ($1)', [A.id]);
+  httpLog.length = 0;
+  await save(w);
+  savedRows = await settingsRows();
+  const conflict = httpLog.some(r => r.path === 'reminder_settings' && r.code === '23505');
+  check('E44', 'Строку одновременно создала другая вкладка (23505): приложение изменяет её; в базе одна строка с выбранными значениями',
+    conflict && savedRows.length === 1 && flags(savedRows[0]) === '111101' && formMsg(w).indexOf('Настройки сохранены.') === 0 && errorsOf(w).length === 0,
+    { conflict, rows: savedRows, msg: formMsg(w), errors: errorsOf(w) });
+  // ----- «Готово» в блоке «Сроки рядом»: настоящая база -----
+  await admin('delete from public.tasks');
+  await admin("insert into public.tasks (user_id, title, priority, deadline, status) values ($1, 'A закрыть', 'high', $2, 'todo'), ($1, 'A оставить', 'low', $2, 'todo'), ($3, 'B чужая', 'low', $2, 'todo')",
+    [A.id, day(-1), B.id]);
+  w = await openAccount(A);
+  const doneButton = Array.from(w.document.querySelectorAll('.due-done')).find(b => b.getAttribute('aria-label') === 'Готово: «A закрыть»');
+  if (doneButton) doneButton.click();
+  await until(() => settled(w) && !dueNames(w).includes('A закрыть'));
+  const statuses = async () => (await admin('select title, status from public.tasks order by title')).map(r => r.title + ':' + r.status).join(', ');
+  const afterClick = { names: dueNames(w), toast: $(w, 'toast').textContent, db: await statuses() };
+  w = await openApp(CONFIG); // F5
+  await until(() => settled(w) && w.eval('accountSettingsState') !== 'loading');
+  check('E45', '«Готово» в блоке: в базе закрыта только эта задача своего пользователя; после перезагрузки в блоке её нет',
+    Boolean(doneButton) && afterClick.db === 'A закрыть:done, A оставить:todo, B чужая:todo' && afterClick.toast.indexOf('отмечена как готовая') !== -1 &&
+    JSON.stringify(afterClick.names) === JSON.stringify(['A оставить']) && JSON.stringify(dueNames(w)) === JSON.stringify(['A оставить']) &&
+    errorsOf(w).length === 0,
+    { found: Boolean(doneButton), afterClick, names: dueNames(w), errors: errorsOf(w) });
+
+  // ----- «Добавить»: одно добавление — одна задача, держит первичный ключ -----
+  await admin('delete from public.tasks');
+  w = await openAccount(A);
+  const taskRows = () => admin('select id, user_id, title from public.tasks order by created_at, title');
+  const submitNew = async (title) => {
+    $(w, 'task-title').value = title; $(w, 'task-priority').value = 'medium'; $(w, 'task-deadline').value = '';
+    $(w, 'task-form').requestSubmit();
+    await until(() => !w.document.querySelector('#task-form button[type="submit"]').disabled);
+  };
+  httpLog.length = 0;
+  net.loseTaskInsert = true;
+  await submitNew('Повтор после обрыва');
+  const lost = { rows: (await taskRows()).length, notice: notice(w), kept: $(w, 'task-title').value, listed: titles(w).length };
+  $(w, 'task-form').requestSubmit(); // человек нажимает «Добавить» ещё раз
+  await until(() => titles(w).includes('Повтор после обрыва') && $(w, 'task-title').value === '');
+  let added = await taskRows();
+  let rejected = httpLog.filter(r => r.path === 'tasks' && r.code === '23505');
+  check('E46', '«Добавить»: сервер сохранил задачу, а ответ потерялся; повторное нажатие — база отклоняет вторую запись (23505), в базе и списке одна задача, форма очищена',
+    lost.rows === 1 && lost.notice.indexOf('Задача не сохранена') === 0 && lost.kept === 'Повтор после обрыва' && lost.listed === 0 &&
+    added.length === 1 && rejected.length === 1 && rejected[0].message.indexOf('tasks_pkey') !== -1 &&
+    titles(w).length === 1 && $(w, 'task-title').value === '' && notice(w) === '' && errorsOf(w).length === 0,
+    { lost, rows: added, rejected, titles: titles(w), notice: notice(w), errors: errorsOf(w) });
+
+  await admin('delete from public.tasks');
+  w = await openAccount(A);
+  httpLog.length = 0;
+  const twice = { id: '33333333-3333-4333-8333-333333333333', title: 'Два запроса сразу', priority: 'medium', deadline: '', status: 'todo' };
+  const both = await Promise.all([w.TechRegCloud.createTask(twice), w.TechRegCloud.createTask(twice)]);
+  added = await taskRows();
+  rejected = httpLog.filter(r => r.path === 'tasks' && r.code === '23505');
+  check('E47', 'Два одновременных запроса с одним номером задачи (в обход кнопки): база принимает один и отклоняет второй (23505), строка одна, оба получают эту задачу',
+    added.length === 1 && rejected.length === 1 && both.every(r => !r.error && r.data && r.data.id === twice.id),
+    { rows: added, rejected, results: both });
+
+  // Чужой номер: B не получает и не меняет задачу A
+  localStorage.clear(); storeSession(B);
+  w = await openApp(CONFIG);
+  await until(() => settled(w) && w.eval('mode') === 'cloud');
+  const foreign = await w.TechRegCloud.createTask(Object.assign({}, twice, { title: 'Захват чужого номера' }));
+  added = await taskRows();
+  check('E48', 'Пользователь B присылает номер задачи A: отказ «такая запись уже есть», задача A не изменена и B не видна, новой строки нет',
+    foreign.data === null && foreign.error && foreign.error.kind === 'conflict' && added.length === 1 && added[0].user_id === A.id &&
+    added[0].title === 'Два запроса сразу' && titles(w).length === 0,
+    { result: foreign, rows: added, titles: titles(w) });
+
+  // Законные повторы не запрещены: после успеха и после изменения текста — новый номер
+  await admin('delete from public.tasks');
+  w = await openAccount(A);
+  await submitNew('Одинаковая');
+  await submitNew('Одинаковая');
+  net.loseTaskInsert = true;
+  await submitNew('До исправления');
+  await submitNew('После исправления');
+  added = await taskRows();
+  check('E49', 'Законные повторы не запрещены: две одинаковые задачи после успешного добавления — две строки; после обрыва с изменённым названием — отдельная задача',
+    JSON.stringify(added.map(r => r.title).sort()) === JSON.stringify(['До исправления', 'Одинаковая', 'Одинаковая', 'После исправления'].sort()) &&
+    new Set(added.map(r => r.id)).size === 4 && errorsOf(w).length === 0,
+    { rows: added, errors: errorsOf(w) });
+
+  // ----- Отказ от писем и две вкладки (задание 24) -----
+  await admin('delete from public.reminder_settings');
+  await admin('insert into public.reminder_settings (user_id) values ($1)', [A.id]);
+  w = await openAccount(A); // эта вкладка открыта, пока письма включены
+  await openSettings(w);
+  const staleForm = checks(w);
+  await admin('update public.reminder_settings set email = false where user_id = $1', [A.id]); // другая вкладка отключила письма
+  toggle(w, 'd3', false); // в старой вкладке меняют только «за 3 дня»
+  await save(w);
+  const afterStale = flags(await rowOf(A.id));
+  check('E50', 'Письма отключены в другой вкладке; старая вкладка сохраняет другой флажок: письма остаются выключены, на форме то, что в базе',
+    staleForm === '111111' && afterStale === '100111' && checks(w) === '100111' && formMsg(w).indexOf('Настройки сохранены.') === 0 && errorsOf(w).length === 0,
+    { staleForm, row: afterStale, form: checks(w), msg: formMsg(w), errors: errorsOf(w) });
+  toggle(w, 'email', true); // сам пользователь включает письма
+  await save(w);
+  check('E51', 'Вернуться в получатели можно только явно: пользователь сам включает письма и сохраняет',
+    flags(await rowOf(A.id)) === '110111' && checks(w) === '110111' && errorsOf(w).length === 0,
+    { row: flags(await rowOf(A.id)), form: checks(w), errors: errorsOf(w) });
+} catch (e) {
+  net.fail = false; net.gate = null; net.loseTaskInsert = false;
+  check('SETUP', 'Подготовка и выполнение сценария', false, String(e && e.stack || e));
+}
+localStorage.clear();
+const out = { control: CONTROL, finished_at: new Date().toISOString(), postgres: pgVersion,
+  environment: 'Настоящие index.html, cloud.js, app.js и supabase-js; PostgreSQL (PGlite) со всеми миграциями supabase/migrations; ИМИТАЦИЯ: окружение Supabase, HTTP-слой PostgREST и Auth',
+  total: cases.length, passed: cases.filter(c => c.pass).length, failed: cases.filter(c => !c.pass).map(c => c.id), cases };
+document.getElementById('out').textContent = JSON.stringify(out, null, 1);
+await fetch('/result', { method: 'POST', body: JSON.stringify(out) });
+</script>
+</body>
+</html>

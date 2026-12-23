@@ -1,0 +1,13 @@
+{
+  "title": "повтор после failed запрещён",
+  "expected_failures": [
+    "T4"
+  ],
+  "replace": [
+    {
+      "file": "rules",
+      "from": "   where l.status = 'failed';",
+      "to": "   where false;"
+    }
+  ]
+}

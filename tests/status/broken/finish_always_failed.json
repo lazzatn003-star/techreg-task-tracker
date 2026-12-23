@@ -1,0 +1,13 @@
+{
+  "title": "успешная отправка записывается как failed",
+  "expected_failures": [
+    "T2"
+  ],
+  "replace": [
+    {
+      "file": "log",
+      "from": "case when p_ok then 'sent' else 'failed' end",
+      "to": "'failed'"
+    }
+  ]
+}

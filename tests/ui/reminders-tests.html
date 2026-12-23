@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>reminders audit</title></head>
+<body>
+<pre id="out">RUNNING</pre>
+<div id="frames"></div>
+<script src="harness.js"></script>
+<script>
+// Напоминания о сроках в интерфейсе (шаг 12 плана): блок «Сроки рядом», «Готово», настройки.
+// Настоящие index.html, app.js, cloud.js, reminders.js; Supabase — ИМИТАЦИЯ (harness.js).
+// Настройки аккаунта на настоящей базе проверяет tests/e2e (E34–E45).
+//   D — состояния блока, F — «Готово», S — настройки гостя, G — настройки аккаунта.
+const results = [];
+const check = (id, name, cond, detail) => {
+  results.push({ id, name, pass: !!cond, detail: detail === undefined ? '' : String(detail) });
+  document.getElementById('out').textContent = 'PROGRESS ' + id;
+};
+const settle = () => new Promise(r => setTimeout(r, 50));
+const VALID = "window.TECHREG_CONFIG = { supabaseUrl: 'https://abcd1234.supabase.co', supabasePublishableKey: 'sb_publishable_TESTKEY123' };";
+const NO_CLOUD = "window.TECHREG_CONFIG = { supabaseUrl: '', supabasePublishableKey: '' };";
+const USER_A = { id: 'user-a', email: 'a@example.com' };
+const SKEY = 'techreg-reminder-settings';
+const $ = (w, id) => w.document.getElementById(id);
+const text = (w, id) => $(w, id).textContent;
+const body = w => text(w, 'due-body');
+const msg = w => text(w, 'settings-message');
+const names = w => Array.from(w.document.querySelectorAll('.due-name')).map(e => e.textContent);
+const btn = (w, root, label) => Array.from($(w, root).querySelectorAll('button')).find(b => b.textContent === label);
+const done = (w, name) => w.document.querySelector('.due-done[aria-label="Готово: «' + name + '»"]');
+const click = el => { if (el) el.click(); };
+const set = (w, values) => Object.keys(values).forEach(id => { const e = $(w, 'set-' + id); if (e.checked !== values[id]) e.click(); });
+const view = w => $(w, 'view-reminders').hidden ? 'tasks' : 'reminders';
+const day = n => { const x = new Date(); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+let seq = 10;
+const row = (id, user, title, off) => ({ id, user_id: user, title, priority: 'medium', deadline: off === null ? null : day(off), status: 'todo', local_id: null, created_at: '2026-11-' + (seq++) + 'T00:00:00Z' });
+const st = id => (mockDb.rows.find(r => r.id === id) || {}).status;
+const updates = () => mockDb.log.filter(x => x === 'update').length;
+const backups = () => Object.keys(localStorage).filter(k => k.indexOf(SKEY + '-backup-') === 0);
+const guestTasks = list => JSON.stringify(list.map((t, i) => ({ id: 'g' + i, title: t[0], priority: 'medium', deadline: t[1] === null ? '' : day(t[1]), status: 'todo' })));
+async function frame(session, extra) {
+  mockDb.session = session ? { user: session } : null;
+  const f = await makeFrame(Object.assign({ mock: true, patchProtocol: true, configCode: VALID }, extra));
+  await settle();
+  return f;
+}
+function reset() { document.getElementById('frames').textContent = ''; localStorage.clear(); resetMockDb(); }
+
+// ---------- D. Состояния блока «Сроки рядом» ----------
+async function blockStates() {
+  reset();
+  mockDb.rows.push(row('a1', 'user-a', '<img src=x onerror=alert(1)>', -1), row('a22', 'user-a', 'Сегодня A', 0),
+    row('a3', 'user-a', 'Через два дня', 2), row('b333', 'user-b', 'Чужая B', 0));
+  mockDb.hold = true;
+  let f = await frame(USER_A), w = f.contentWindow;
+  check('D01', 'загрузка: «Проверяем сроки…», гостевой подсказки нет', body(w).indexOf('Проверяем сроки…') !== -1 && $(w, 'due-guest').hidden, body(w));
+  releaseHeld(); await settle(); await settle();
+  check('D02', 'готово: только свои задачи из окна, разметка в названии — текстом', JSON.stringify(names(w)) === JSON.stringify(['<img src=x onerror=alert(1)>', 'Сегодня A']) && !w.document.querySelector('#due-body img'), JSON.stringify(names(w)));
+  $(w, 'search-input').value = 'zzz'; $(w, 'search-input').dispatchEvent(new w.Event('input'));
+  check('D03', 'поиск и фильтры на блок не влияют', names(w).length === 2);
+  w.eval("setStatus('a22', 'done')"); await settle();
+  check('D04', '«Готово», выбранное в списке: задача ушла из блока', names(w).length === 1);
+  w.eval('reminderSettings.in_app = false; renderTasks()');
+  check('D05', 'отключено: объяснение и «Включить в настройках»', body(w).indexOf('Блок отключён') !== -1 && names(w).length === 0 && btn(w, 'due-body', 'Включить в настройках'));
+  mockSessionEnded(); await settle();
+  check('D06', 'после выхода задач аккаунта в блоке нет, показана гостевая подсказка', names(w).length === 0 && !$(w, 'due-guest').hidden && body(w).indexOf('Ближайших сроков нет') !== -1, body(w));
+  $(w, 'due-login').click();
+  check('D07', '«Войти» ставит курсор в поле email', w.document.activeElement === $(w, 'auth-email'));
+  click(btn(w, 'due-body', 'Добавить задачу'));
+  check('D08', '«Добавить задачу» ставит курсор в название', w.document.activeElement === $(w, 'task-title'));
+  $(w, 'task-title').value = 'Новая гостевая'; $(w, 'task-deadline').value = day(1); $(w, 'task-form').requestSubmit();
+  check('D09', 'добавление задачи пересчитывает блок', JSON.stringify(names(w)) === JSON.stringify(['Новая гостевая']), names(w));
+  check('D10', 'нет ошибок на странице', w.__errors.length === 0 && w.__alerts.length === 0, w.__errors.join(' | '));
+
+  reset();
+  mockDb.rows.push(row('a1', 'user-a', 'После повтора', 0));
+  mockDb.failNext = { message: 'Failed to fetch' };
+  f = await frame(USER_A); w = f.contentWindow;
+  check('D11', 'ошибка загрузки: текст и «Повторить», а не «пусто»', body(w).indexOf('Не удалось загрузить задачи') !== -1 && btn(w, 'due-body', 'Повторить') && body(w).indexOf('Ближайших сроков нет') === -1, body(w));
+  mockDb.failNext = { message: 'Failed to fetch' }; click(btn(w, 'due-body', 'Повторить'));
+  check('D12', '«Повторить» → «загрузка»', body(w).indexOf('Проверяем сроки…') !== -1, body(w));
+  await settle();
+  check('D13', 'снова сбой → снова «ошибка»', body(w).indexOf('Не удалось загрузить задачи') !== -1, body(w));
+  click(btn(w, 'due-body', 'Повторить')); await settle();
+  check('D14', 'повтор успешен → «готово», сообщение об ошибке убрано', JSON.stringify(names(w)) === JSON.stringify(['После повтора']) && $(w, 'notice').hidden, body(w));
+  w.eval("mode = 'loading'; authUnconfirmed = true; renderTasks()");
+  check('D15', 'вход не подтверждён (нет связи) → «ошибка», а не вечная загрузка', body(w).indexOf('Не удалось загрузить задачи') !== -1, body(w));
+  mockDb.hold = true; click(btn(w, 'due-body', 'Повторить'));
+  check('D16', '«Повторить» без связи → «загрузка»', body(w).indexOf('Проверяем сроки…') !== -1, body(w));
+  releaseHeld(); await settle(); await settle(); await settle();
+  check('D17', 'связь вернулась → «готово»', w.eval('mode') === 'cloud' && names(w).length === 1, w.eval('mode') + ' ' + body(w));
+
+  reset();
+  f = await makeFrame({ configCode: NO_CLOUD }); w = f.contentWindow;
+  check('D18', 'вход не настроен: подсказка гостя без кнопки «Войти»', !$(w, 'due-guest').hidden && $(w, 'due-login').hidden);
+  const wide = [];
+  for (const width of [320, 375, 720]) {
+    f.style.width = width + 'px';
+    w.eval("tasks = [{id:'x',title:'" + 'Оченьдлинноеназвание'.repeat(8) + "',priority:'high',deadline:getToday(),status:'todo'}]; renderTasks()");
+    if (w.document.documentElement.scrollWidth > w.document.documentElement.clientWidth) wide.push(width);
+  }
+  check('D19', 'блок без горизонтальной прокрутки на 320–720 px', wide.length === 0, wide.join(','));
+}
+
+// ---------- F. Кнопка «Готово» в блоке ----------
+async function doneButton() {
+  reset();
+  mockDb.rows.push(row('a1', 'user-a', 'Раз', -2), row('a2', 'user-a', 'Два', 0), row('a3', 'user-a', 'Три', 1), row('a4', 'user-a', 'Четыре', 3));
+  let f = await frame(USER_A), w = f.contentWindow;
+  const guest = localStorage.getItem(KEY);
+  mockDb.hold = true; click(done(w, 'Раз'));
+  check('F01', 'пока сервер не ответил: задача в блоке, кнопка недоступна, сообщения об успехе нет', names(w).indexOf('Раз') !== -1 && done(w, 'Раз') && done(w, 'Раз').disabled && $(w, 'toast').hidden);
+  click(done(w, 'Раз'));
+  releaseHeld(); await settle(); await settle();
+  check('F02', 'повторное нажатие во время запроса: один запрос, одна задача закрыта', updates() === 1 && st('a1') === 'done' && st('a2') === 'todo', updates());
+  check('F03', 'успех: задача ушла из блока, всплывающее сообщение, «просрочено» 0', names(w).indexOf('Раз') === -1 && !$(w, 'toast').hidden && text(w, 'toast').indexOf('«Раз» отмечена как готовая') === 0 && text(w, 'stat-overdue') === '0', text(w, 'toast'));
+  if (done(w, 'Два')) done(w, 'Два').dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail: 2 }));
+  await settle();
+  check('F04', 'второй щелчок двойного нажатия по поднявшейся задаче не принят', updates() === 1 && st('a2') === 'todo', updates());
+  $(w, 'toast').hidden = true;
+  mockDb.failNext = { message: 'Failed to fetch' }; click(done(w, 'Два')); await settle();
+  check('F05', 'сбой сети: задача осталась, кнопка доступна, сообщение об ошибке, успеха нет', names(w).indexOf('Два') !== -1 && done(w, 'Два') && !done(w, 'Два').disabled && text(w, 'notice-text').indexOf('Статус не изменён') === 0 && $(w, 'toast').hidden && st('a2') === 'todo', text(w, 'notice-text'));
+  click(done(w, 'Два')); await settle();
+  check('F06', 'повторное нажатие после сбоя проходит, ошибка убрана', st('a2') === 'done' && $(w, 'notice').hidden);
+  mockDb.rows = mockDb.rows.filter(r => r.id !== 'a3'); mockDb.rows.push(row('a5', 'user-a', 'Появилась', 0));
+  $(w, 'toast').hidden = true; click(done(w, 'Три')); await settle(); await settle();
+  check('F07', 'задача удалена в другом месте: «уже изменена или удалена», список перезагружен', text(w, 'notice-text') === 'Задача уже изменена или удалена.' && names(w).indexOf('Три') === -1 && names(w).indexOf('Появилась') !== -1 && $(w, 'toast').hidden, text(w, 'notice-text') + ' | ' + names(w));
+  w.eval("startEdit('a4')"); click(done(w, 'Четыре')); await settle();
+  check('F08', 'открытая форма редактирования получила статус «Готово»', w.document.querySelector('.edit-form') && w.eval('editDraft && editDraft.status') === 'done');
+  const form = w.document.querySelector('.edit-form'); if (form) form.requestSubmit(); await settle();
+  check('F09', 'сохранение формы не возвращает прежний статус', st('a4') === 'done', st('a4'));
+  click(done(w, 'Появилась')); await settle();
+  check('F10', 'последняя задача → «пусто»', body(w).indexOf('Ближайших сроков нет') !== -1 && names(w).length === 0, body(w));
+  check('F11', 'гостевые данные в аккаунте не менялись', localStorage.getItem(KEY) === guest);
+  mockDb.rows.push(row('a6', 'user-a', 'Секрет A', 0)); await w.eval('reloadCloudTasks()');
+  click(done(w, 'Секрет A')); await settle(); mockSessionEnded(); await settle();
+  check('F12', 'после выхода сообщение с названием задачи аккаунта убрано', $(w, 'toast').hidden && text(w, 'toast') === '');
+  mockDb.rows.push(row('a7', 'user-a', 'В пути', 0)); mockSignIn(USER_A); await settle();
+  mockDb.hold = true; click(done(w, 'В пути')); mockSessionEnded(); releaseHeld(); await settle(); await settle();
+  check('F13', 'ответ после выхода: ни сообщения, ни задач аккаунта', $(w, 'toast').hidden && names(w).length === 0 && w.eval('mode') === 'guest');
+  check('F14', 'нет ошибок на странице', w.__errors.length === 0 && w.__alerts.length === 0, w.__errors.join(' | '));
+
+  reset(); localStorage.setItem(KEY, guestTasks([['Гость', -1]]));
+  f = await frame(null); w = f.contentWindow;
+  w.__storageBroken = true; click(done(w, 'Гость'));
+  check('F15', 'гость, память не пишется: сообщение об ошибке, успеха нет', text(w, 'notice-text').indexOf('Не удалось сохранить') === 0 && $(w, 'toast').hidden, text(w, 'notice-text'));
+  reset(); localStorage.setItem(KEY, guestTasks([['Гость', -1], ['Вторая', 0]]));
+  f = await frame(null); w = f.contentWindow;
+  click(done(w, 'Гость'));
+  const saved = JSON.parse(localStorage.getItem(KEY));
+  check('F16', 'гость: «Готово» сохраняется в браузере, другие задачи не меняются', saved[0].status === 'done' && saved[1].status === 'todo' && JSON.stringify(names(w)) === JSON.stringify(['Вторая']), JSON.stringify(saved.map(t => t.status)));
+  w.eval('tasks = []'); click(done(w, 'Вторая'));
+  check('F17', 'гость, задачи уже нет: «уже изменена или удалена»', text(w, 'notice-text') === 'Задача уже изменена или удалена.' && names(w).length === 0);
+}
+
+// ---------- S. Настройки гостя и вид #reminders ----------
+async function guestSettings() {
+  reset(); localStorage.setItem(KEY, guestTasks([['Вчера', -1], ['Сегодня', 0]]));
+  let f = await frame(null), w = f.contentWindow;
+  check('S01', 'при открытии: вид задач; настроек в памяти нет и они не создаются', view(w) === 'tasks' && localStorage.getItem(SKEY) === null);
+  $(w, 'due-settings').click(); await settle();
+  check('S02', '«Настроить напоминания» → настройки: всё включено, письма гостю недоступны', view(w) === 'reminders' && w.location.hash === '#reminders' && $(w, 'set-d3').checked && $(w, 'settings-mail').disabled && !$(w, 'settings-mail-lock').hidden && !$(w, 'settings-form').hidden && $(w, 'view-tasks').hidden);
+  set(w, { overdue: false }); $(w, 'settings-cancel').click(); await settle();
+  check('S03', '«Отмена»: несохранённое отброшено', view(w) === 'tasks' && names(w).length === 2 && localStorage.getItem(SKEY) === null);
+  $(w, 'due-settings').click(); await settle();
+  check('S04', 'повторный вход: флажок снова включён', $(w, 'set-overdue').checked);
+  set(w, { d3: false, d1: false, d0: false, overdue: false }); $(w, 'settings-save').click();
+  check('S05', 'ни одного срока: ошибка ввода, ничего не записано', msg(w).indexOf('Выберите хотя бы один срок') === 0 && localStorage.getItem(SKEY) === null, msg(w));
+  set(w, { 'in-app': false });
+  check('S06', 'изменение флажка убирает сообщение', msg(w) === '');
+  $(w, 'settings-save').click();
+  check('S07', 'всё выключено — сохраняется, блок «отключён»', msg(w).indexOf('Настройки сохранены.') === 0 && body(w).indexOf('Блок отключён') === 0 && (JSON.parse(localStorage.getItem(SKEY)) || {}).in_app === false, msg(w));
+  click(btn(w, 'settings-message', 'К задачам')); await settle();
+  click(btn(w, 'due-body', 'Включить в настройках')); await settle();
+  check('S08', '«К задачам» и «Включить в настройках»', view(w) === 'reminders' && !$(w, 'set-in-app').checked && msg(w) === '');
+  set(w, { 'in-app': true, overdue: true });
+  w.__storageBroken = true; $(w, 'settings-save').click();
+  check('S09', 'память не пишется: ошибка с «Повторить», настройки прежние', msg(w).indexOf('Не удалось сохранить настройки. Они остались прежними.') === 0 && body(w).indexOf('Блок отключён') === 0 && $(w, 'set-in-app').checked, msg(w));
+  w.__storageBroken = false; click(btn(w, 'settings-message', 'Повторить'));
+  check('S10', '«Повторить» отправляет те же значения', msg(w).indexOf('Настройки сохранены.') === 0 && JSON.stringify(names(w)) === JSON.stringify(['Вчера']), names(w));
+  check('S11', 'настройка писем гостем не изменена', (JSON.parse(localStorage.getItem(SKEY)) || {}).email === true);
+  const stored = localStorage.getItem(SKEY);
+  f = await frame(null); w = f.contentWindow;
+  check('S12', 'после перезагрузки настройки действуют', JSON.stringify(names(w)) === JSON.stringify(['Вчера']), names(w));
+  $(w, 'due-settings').click(); await settle(); $(w, 'settings-login').click();
+  check('S13', '«Войти» в настройках ставит курсор в email', w.document.activeElement === $(w, 'auth-email'));
+  localStorage.setItem(SKEY, JSON.stringify({ d0: true, overdue: false })); w.dispatchEvent(new w.StorageEvent('storage', { key: SKEY }));
+  check('S14', 'настройки из другой вкладки подхватываются', JSON.stringify(names(w)) === JSON.stringify(['Сегодня']) && !$(w, 'set-overdue').checked, names(w));
+  localStorage.setItem(SKEY, stored); w.dispatchEvent(new w.StorageEvent('storage', { key: SKEY }));
+  mockDb.rows.push(row('a1', 'user-a', 'Облачная сегодня', 0));
+  const snap = localStorage.getItem(SKEY) + localStorage.getItem(KEY);
+  mockSignIn(USER_A); await settle(); await settle();
+  check('S15', 'вход на экране настроек, на сервере нет таблицы настроек: формы нет, объяснение', view(w) === 'reminders' && $(w, 'settings-form').hidden && text(w, 'settings-unavailable').indexOf('не включены на сервере') !== -1, text(w, 'settings-unavailable'));
+  $(w, 'settings-form').requestSubmit(); $(w, 'settings-back').click(); await settle();
+  check('S16', 'аккаунт: гостевые настройки не действуют', JSON.stringify(names(w)) === JSON.stringify(['Облачная сегодня']), names(w));
+  check('S17', 'аккаунт: localStorage не изменён', localStorage.getItem(SKEY) + localStorage.getItem(KEY) === snap);
+  mockSessionEnded(); await settle();
+  check('S18', 'выход: снова действуют гостевые настройки', JSON.stringify(names(w)) === JSON.stringify(['Вчера']), names(w));
+  w.eval("mode = 'loading'; authUnconfirmed = true; renderTasks()"); $(w, 'due-settings').click(); await settle();
+  check('S19', 'нет связи: формы нет, объяснение', $(w, 'settings-form').hidden && text(w, 'settings-unavailable').indexOf('восстановится связь') !== -1);
+  check('S20', 'нет ошибок на странице', w.__errors.length === 0 && w.__alerts.length === 0, w.__errors.join(' | '));
+
+  reset(); localStorage.setItem(KEY, guestTasks([['Вчера', -1], ['Сегодня', 0]])); localStorage.setItem(SKEY, '[1,2]');
+  f = await frame(null); w = f.contentWindow;
+  check('S21', 'повреждённые настройки: копия, сообщение, значения по умолчанию, задачи целы', backups().length === 1 && localStorage.getItem(backups()[0]) === '[1,2]' && text(w, 'notice-text').indexOf(backups()[0]) !== -1 && names(w).length === 2 && JSON.parse(localStorage.getItem(KEY)).length === 2);
+  f = await frame(null); w = f.contentWindow;
+  check('S22', 'повторное открытие не плодит копии', backups().length === 1 && $(w, 'notice').hidden);
+  reset(); localStorage.setItem(SKEY, '{oops');
+  f = await frame(null, { breakSetItem: true }); w = f.contentWindow;
+  $(w, 'due-settings').click(); await settle(); w.__storageBroken = false; $(w, 'settings-save').click();
+  check('S23', 'копию сделать не удалось: исходные данные не перезаписываются', localStorage.getItem(SKEY) === '{oops' && msg(w).indexOf('Не удалось сохранить настройки') === 0, localStorage.getItem(SKEY));
+  reset(); f = await makeFrame({ configCode: NO_CLOUD }); w = f.contentWindow;
+  $(w, 'due-settings').click(); await settle();
+  check('S24', 'вход не настроен: настройки гостя без «Войти»', !$(w, 'settings-form').hidden && $(w, 'settings-login').hidden);
+  const wide = [];
+  for (const width of [320, 375, 720]) { f.style.width = width + 'px'; if (w.document.documentElement.scrollWidth > w.document.documentElement.clientWidth) wide.push(width); }
+  check('S25', 'настройки без горизонтальной прокрутки 320–720 px', wide.length === 0, wide.join(','));
+}
+
+// ---------- G. Настройки аккаунта: загрузка, уход с экрана и выход во время сохранения ----------
+async function accountSettings() {
+  reset(); localStorage.setItem(SKEY, JSON.stringify({ d3: false }));
+  // Имитация таблицы настроек отвечает пустым списком: чтение успешно, сохранение «не подтверждено»
+  mockDb.periodsTable = true; mockDb.hold = true;
+  const f = await frame(USER_A), w = f.contentWindow;
+  $(w, 'due-settings').click(); await settle();
+  check('G01', 'пока настройки грузятся: «Загружаем настройки…», формы нет, блок «загрузка»', $(w, 'settings-form').hidden && text(w, 'settings-unavailable') === 'Загружаем настройки…' && body(w).indexOf('Проверяем сроки') !== -1, text(w, 'settings-unavailable'));
+  releaseHeld(); await settle(); await settle();
+  check('G02', 'получены: форма со значениями по умолчанию, а не гостевыми', !$(w, 'settings-form').hidden && $(w, 'set-d3').checked);
+  $(w, 'set-d1').click(); mockDb.hold = true; $(w, 'settings-save').click(); await settle();
+  $(w, 'settings-back').click(); await settle(); $(w, 'due-settings').click(); await settle();
+  check('G03', 'ушли и вернулись во время сохранения: выбранное и «Сохраняем…» на месте, кнопка недоступна', !$(w, 'set-d1').checked && msg(w) === 'Сохраняем…' && $(w, 'settings-save').disabled, msg(w));
+  $(w, 'settings-back').click(); await settle();
+  for (let i = 0; i < 6; i++) { releaseHeld(); await settle(); mockDb.hold = true; }
+  releaseHeld(); await settle();
+  check('G04', 'сбой, пока пользователь на списке: сообщение вверху, настройки прежние', text(w, 'notice-text').indexOf('Настройки напоминаний не сохранены') === 0 && w.eval('reminderSettings.d1') === true, text(w, 'notice-text'));
+  $(w, 'due-settings').click(); await settle();
+  check('G05', 'повторный вход после сбоя: форма с прежними настройками, кнопка доступна', $(w, 'set-d1').checked && !$(w, 'settings-save').disabled && msg(w) === '');
+  $(w, 'set-d0').click(); mockDb.hold = true; $(w, 'settings-save').click(); await settle();
+  mockSessionEnded(); await settle();
+  for (let i = 0; i < 6; i++) { releaseHeld(); await settle(); }
+  check('G06', 'выход во время сохранения: гостевые настройки, флажки доступны, сообщений о сохранении нет', w.eval('mode') === 'guest' && !$(w, 'set-d3').checked && $(w, 'set-d0').checked && !$(w, 'set-d0').disabled && !$(w, 'settings-save').disabled && msg(w) === '' && text(w, 'notice-text').indexOf('Настройки напоминаний не сохранены') === -1 && text(w, 'set-email-address') === 'email аккаунта', text(w, 'notice-text'));
+  check('G07', 'нет ошибок на странице', w.__errors.length === 0, w.__errors.join(' | '));
+}
+
+(async function () {
+  // Ошибка в одном разделе не прячет результаты остальных
+  for (const section of [blockStates, doneButton, guestSettings, accountSettings]) {
+    try { await section(); } catch (e) { check('ERR-' + section.name, 'раздел прерван ошибкой', false, e.stack || e); }
+  }
+  document.getElementById('out').textContent = JSON.stringify({ results });
+})();
+</script>
+</body></html>

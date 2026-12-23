@@ -1,0 +1,14 @@
+{
+  "title": "закрытие зависших доступно пользователю и гостю",
+  "expected_failures": [
+    "P1",
+    "K1"
+  ],
+  "replace": [
+    {
+      "file": "rules",
+      "from": "revoke execute on function public.close_stale_reminders() from public, anon, authenticated;",
+      "to": ""
+    }
+  ]
+}

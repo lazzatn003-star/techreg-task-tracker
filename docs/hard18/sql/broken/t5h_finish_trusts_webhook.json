@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: база верит webhook, что Supabase Auth обновлён",
+  "breaks_rule": "Привязка только при подтверждённом номере в auth.users у этого пользователя",
+  "expected_failures": [
+    "T5.20"
+  ],
+  "replace": [
+    {
+      "from": "    if v_confirmed is not true then",
+      "to": "    if false then -- КОНТРОЛЬНАЯ ОШИБКА"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: «ДА» принимается после выхода из аккаунта",
+  "breaks_rule": "Подтверждение только в действующей сессии",
+  "expected_failures": [
+    "T5.28"
+  ],
+  "replace": [
+    {
+      "from": "    elsif not whatsapp_private.session_active(v_consent.session_id, v_consent.user_id) then",
+      "to": "    elsif false then -- КОНТРОЛЬНАЯ ОШИБКА"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "title": "sent перестал быть конечным",
+  "expected_failures": [
+    "F2"
+  ],
+  "replace": [
+    {
+      "file": "log",
+      "from": "create trigger reminder_log_keep_sent\n  before update on public.reminder_log\n  for each row\n  execute function public.reminder_log_keep_sent();",
+      "to": ""
+    },
+    {
+      "file": "rules",
+      "from": "create trigger reminder_log_transitions\n  before insert or update on public.reminder_log\n  for each row\n  execute function public.reminder_log_check_transition();",
+      "to": ""
+    },
+    {
+      "file": "rules",
+      "from": "   where l.status = 'failed';",
+      "to": "   where true;"
+    },
+    {
+      "file": "log",
+      "from": "     and l.status = 'sending';",
+      "to": "     ;"
+    }
+  ]
+}

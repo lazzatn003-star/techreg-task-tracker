@@ -1,0 +1,20 @@
+{
+  "title": "бронь не смотрит на статус, триггера переходов нет",
+  "expected_failures": [
+    "F1",
+    "U1",
+    "U2"
+  ],
+  "replace": [
+    {
+      "file": "rules",
+      "from": "   where l.status = 'failed';",
+      "to": "   where true;"
+    },
+    {
+      "file": "rules",
+      "from": "create trigger reminder_log_transitions\n  before insert or update on public.reminder_log\n  for each row\n  execute function public.reminder_log_check_transition();",
+      "to": ""
+    }
+  ]
+}

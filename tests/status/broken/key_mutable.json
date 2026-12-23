@@ -1,0 +1,13 @@
+{
+  "title": "получателя и дату строки можно менять",
+  "expected_failures": [
+    "F7"
+  ],
+  "replace": [
+    {
+      "file": "rules",
+      "from": "  if new.user_id <> old.user_id or new.sent_on <> old.sent_on then",
+      "to": "  if false then"
+    }
+  ]
+}

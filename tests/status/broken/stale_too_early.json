@@ -1,0 +1,13 @@
+{
+  "title": "закрывается и свежая отправка (порог 0 минут)",
+  "expected_failures": [
+    "T6"
+  ],
+  "replace": [
+    {
+      "file": "rules",
+      "from": "interval '15 minutes'",
+      "to": "interval '0 minutes'"
+    }
+  ]
+}

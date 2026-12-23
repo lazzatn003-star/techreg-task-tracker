@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: отвязка единственного способа входа",
+  "breaks_rule": "Нельзя отвязать номер, если нет подтверждённого email",
+  "expected_failures": [
+    "T5.33"
+  ],
+  "replace": [
+    {
+      "from": "  if v_email_ok is not true then",
+      "to": "  if false then -- КОНТРОЛЬНАЯ ОШИБКА"
+    }
+  ]
+}

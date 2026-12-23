@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: журнал сообщений с номерами не очищается",
+  "breaks_rule": "Журнал сообщений хранится не дольше 7 дней",
+  "expected_failures": [
+    "T5.31"
+  ],
+  "replace": [
+    {
+      "from": "  delete from whatsapp_private.inbound_messages where received_at < now() - interval '7 days';",
+      "to": "  select; -- КОНТРОЛЬНАЯ ОШИБКА: очистки нет"
+    }
+  ]
+}

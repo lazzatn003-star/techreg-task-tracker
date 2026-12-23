@@ -1,0 +1,12 @@
+{
+  "test": 2,
+  "title": "Контрольная ошибка: нет ограничения «один активный период на пользователя»",
+  "breaks_rule": "Для одного пользователя нельзя создать второй активный период",
+  "expected_failures": ["T2.2", "T2.3"],
+  "replace": [
+    {
+      "from": "create unique index work_periods_one_active_per_user\n  on public.work_periods (user_id)\n  where is_active;",
+      "to": "-- КОНТРОЛЬНАЯ ОШИБКА: уникальный индекс удалён"
+    }
+  ]
+}

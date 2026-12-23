@@ -1,0 +1,12 @@
+{
+  "test": 2,
+  "title": "Контрольная ошибка: период с задачами удаляется каскадом",
+  "breaks_rule": "Нельзя удалить период, если на него ссылаются задачи",
+  "expected_failures": ["T2.6"],
+  "replace": [
+    {
+      "from": "  references public.work_periods (id, user_id)\n  on delete no action;",
+      "to": "  references public.work_periods (id, user_id)\n  on delete cascade;"
+    }
+  ]
+}

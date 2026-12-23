@@ -1,0 +1,11 @@
+{
+  "title": "Права на claim_reminder не отозваны: пользователь может занять чужой день и лишить письма",
+  "expected_failures": ["L15", "L16"],
+  "replace": [
+    {
+      "file": "log",
+      "from": "revoke execute on function public.claim_reminder(uuid, date, integer) from public, anon, authenticated;",
+      "to": "-- КОНТРОЛЬНАЯ ОШИБКА: права не отозваны"
+    }
+  ]
+}

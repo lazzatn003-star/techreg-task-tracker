@@ -1,0 +1,922 @@
+/* ===== ОБЩИЕ НАСТРОЙКИ ===== */
+
+/* Готовый набор компонентов — Pico CSS 2.1.1 (подключён в index.html до этого файла).
+   Кнопки, поля, списки, формы и карточки (<article>) оформляет Pico.
+   Здесь — только 5 токенов, их передача в переменные Pico и раскладка страницы.
+
+   Селектор :root[data-theme="light"] нарочно такой же «сильный», как светлая тема Pico
+   (:root:not([data-theme=dark])), и стоит позже — поэтому наши значения побеждают. */
+:root[data-theme="light"] {
+  /* Дизайн-токены: 5 базовых значений. Всё остальное выводится из них. */
+  --brand: #2563eb;                                 /* основной цвет: шапка, кнопки, ссылки */
+  --bg: #f3f5f9;                                    /* фон страницы */
+  --text: #1f2937;                                  /* основной текст */
+  --radius: 8px;                                    /* скругление полей, кнопок, карточек */
+  --font: "Segoe UI", Arial, sans-serif;            /* шрифт */
+
+  /* Производные (не менять напрямую — меняйте токены выше) */
+  --color-bg: var(--bg);
+  --color-text: var(--text);
+  --color-primary: var(--brand);
+  --color-primary-dark: color-mix(in srgb, var(--brand) 88%, #000);
+  --color-muted: color-mix(in srgb, var(--text) 65%, var(--bg));
+  --color-border: color-mix(in srgb, var(--text) 15%, var(--bg));
+  --radius-lg: calc(var(--radius) * 1.5);           /* карточки: 12px */
+
+  /* Постоянные значения, не зависящие от бренда */
+  --color-card: #ffffff;                            /* белые карточки */
+  --priority-low: #16a34a;                          /* зелёный */
+  --priority-medium: #eab308;                       /* жёлтый */
+  --priority-high: #dc2626;                         /* красный */
+
+  /* Токены → переменные Pico */
+  --pico-font-family: var(--font);
+  --pico-font-size: 100%;                           /* без авто-увеличения шрифта на широких экранах */
+  --pico-line-height: 1.5;
+  --pico-border-radius: var(--radius);
+  --pico-background-color: var(--bg);
+  --pico-color: var(--text);
+  --pico-h1-color: var(--text);
+  --pico-h2-color: var(--text);
+  --pico-muted-color: var(--color-muted);
+  --pico-muted-border-color: var(--color-border);
+
+  --pico-primary: var(--brand);
+  --pico-primary-background: var(--brand);
+  --pico-primary-border: var(--brand);
+  --pico-primary-underline: color-mix(in srgb, var(--brand) 50%, transparent);
+  --pico-primary-hover: var(--color-primary-dark);
+  --pico-primary-hover-background: var(--color-primary-dark);
+  --pico-primary-hover-border: var(--color-primary-dark);
+  --pico-primary-hover-underline: var(--color-primary-dark);
+  --pico-primary-focus: color-mix(in srgb, var(--brand) 35%, transparent);
+  --pico-primary-inverse: #fff;
+
+  --pico-card-background-color: var(--color-card);
+  --pico-card-border-color: var(--color-border);
+  --pico-card-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+
+  --pico-form-element-background-color: #fff;
+  --pico-form-element-active-background-color: #fff;
+  --pico-form-element-border-color: var(--color-border);
+  --pico-form-element-active-border-color: var(--brand);
+  --pico-form-element-focus-color: var(--pico-primary-focus);
+  --pico-form-element-color: var(--text);
+  --pico-form-element-placeholder-color: var(--color-muted);
+  --pico-form-element-spacing-vertical: 0.55rem;
+  --pico-form-element-spacing-horizontal: 0.75rem;
+
+  /* Чекбокс задачи: отмечен — цветом бренда */
+  --pico-switch-checked-background-color: var(--brand);
+}
+
+/* ===== ШАПКА ===== */
+.header {
+  margin: 0;
+  background: var(--color-primary);
+  color: #fff;
+  text-align: center;
+  padding: 24px 16px;
+}
+
+.header h1 {
+  margin: 0;
+  font-size: 28px;
+  color: #fff;
+}
+
+.subtitle {
+  margin: 4px 0 0;
+  color: #fff;
+  opacity: 0.85;
+}
+
+/* ===== ОСНОВНАЯ ОБЛАСТЬ ===== */
+.container {
+  max-width: 720px;
+  margin: 24px auto;
+  padding: 0 16px;
+}
+
+/* Карточки — <article> из Pico; задаём только отступы и скругление */
+article.card {
+  padding: 20px;
+  margin-bottom: 20px;
+  border-radius: var(--radius-lg);
+}
+
+article.card h2 {
+  margin: 0 0 12px;
+  font-size: 20px;
+}
+
+/* ===== ФОРМА ===== */
+.task-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-form label {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-muted);
+}
+
+/* В формах с flex-раскладкой отступы между полями задаёт gap */
+.task-form :is(input, select, button),
+.toolbar :is(input, select, button),
+.auth-form :is(input, button),
+.auth-phone-row :is(input, button),
+.auth-wa-pending :is(input, button, a),
+.edit-form :is(input, select, button),
+.task-actions :is(select, button),
+.period-actions :is(button),
+.auth-user button,
+.auth-row button {
+  margin-bottom: 0;
+}
+
+/* Приоритет и срок — в одну строку */
+.form-row {
+  display: flex;
+  gap: 12px;
+}
+
+.form-field {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.btn {
+  margin-top: 8px;
+  font-weight: 600;
+}
+
+/* Второстепенная кнопка («Сбросить», «Отмена», «Выйти») — контурная кнопка Pico */
+.btn-secondary {
+  --pico-background-color: transparent;
+  --pico-border-color: var(--color-border);
+  --pico-color: var(--text);
+}
+
+.btn-secondary:is(:hover, :active, :focus) {
+  --pico-background-color: transparent;
+  --pico-border-color: var(--brand);
+  --pico-color: var(--brand);
+}
+
+.btn-small,
+.btn-secondary {
+  padding: 0.4rem 0.9rem;
+  font-size: 15px;
+}
+
+.btn-small {
+  margin-top: 0;
+}
+
+/* Pico растягивает кнопку отправки формы на всю ширину; маленькие кнопки — по содержимому */
+button.btn-small,
+button.btn-secondary {   /* button.… — сильнее правила Pico button[type=submit] */
+  width: auto;
+  flex: 0 0 auto;
+}
+
+/* ===== СПИСОК ЗАДАЧ ===== */
+.task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.task-list > li {
+  list-style: none;
+}
+
+/* Карточка одной задачи */
+.task-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--color-border);
+  border-left-width: 6px;       /* цветная полоска приоритета */
+  border-radius: var(--radius);
+}
+
+.task-item.priority-low    { border-left-color: var(--priority-low); }
+.task-item.priority-medium { border-left-color: var(--priority-medium); }
+.task-item.priority-high   { border-left-color: var(--priority-high); }
+
+/* Выполненная задача — зачёркнута и бледнее */
+.task-item.done .task-title {
+  text-decoration: line-through;
+  color: var(--color-muted);
+}
+
+.empty-message {
+  text-align: center;
+  color: var(--color-muted);
+  margin: 12px 0 0;
+}
+
+/* ===== ПОДВАЛ ===== */
+.footer {
+  text-align: center;
+  color: var(--color-muted);
+  font-size: 14px;
+  padding: 16px;
+}
+
+/* ===== АДАПТИВНОСТЬ: узкие экраны (телефоны) ===== */
+@media (max-width: 480px) {
+  .form-row {
+    flex-direction: column;   /* поля друг под другом */
+  }
+
+  .header h1 {
+    font-size: 22px;
+  }
+}
+
+/* ===== ЭЛЕМЕНТЫ ЗАДАЧИ ===== */
+.task-checkbox {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.task-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;                 /* чтобы длинное название переносилось */
+}
+
+.task-title {
+  overflow-wrap: anywhere;
+}
+
+.task-meta {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
+/* Срок: отдельной строкой, крупнее и тёмным; просроченный — красным */
+.task-due {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.task-item.overdue .task-due {
+  color: var(--priority-high);
+}
+
+.task-item.done .task-due,
+.task-due.empty {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--color-muted);
+}
+
+/* Кнопки «Изменить» и ✕ — кнопки Pico в контурном виде */
+.task-edit,
+.task-delete {
+  --pico-background-color: transparent;
+  --pico-border-color: var(--color-border);
+  --pico-color: var(--color-muted);
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* «Изменить» — словом, поэтому шире квадратной кнопки удаления */
+.task-edit {
+  width: auto;
+  padding: 0 10px;
+  font-size: 14px;
+}
+
+/* Подзаголовок группы выполненных задач внизу списка */
+.task-group-title {
+  list-style: none;
+  margin: 8px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.task-edit:is(:hover, :active, :focus) {
+  --pico-background-color: var(--brand);
+  --pico-border-color: var(--brand);
+  --pico-color: #fff;
+}
+
+.task-delete:is(:hover, :active, :focus) {
+  --pico-background-color: var(--priority-high);
+  --pico-border-color: var(--priority-high);
+  --pico-color: #fff;
+}
+
+/* ===== СТАТИСТИКА ===== */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 14px 8px;
+  background: var(--color-card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--pico-card-box-shadow);
+}
+
+.stat-value {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
+.stat-done .stat-value     { color: var(--priority-low); }
+.stat-progress .stat-value { color: var(--color-primary); }
+.stat-overdue .stat-value  { color: var(--priority-high); }
+
+/* ===== ПОИСК И ФИЛЬТРЫ ===== */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.toolbar :is(input, select),
+.edit-form :is(input, select),
+.task-status-select {
+  width: auto;
+  font-size: 15px;
+}
+
+#search-input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.toolbar select {
+  flex: 0 1 auto;
+}
+
+/* ===== МЕТКИ СТАТУСА И ПРОСРОЧКИ ===== */
+.task-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0;
+}
+
+.badge {
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+}
+
+.status-todo        { background: #e5e7eb; color: #374151; }
+.status-in_progress { background: #dbeafe; color: #1d4ed8; }
+.status-done        { background: #dcfce7; color: #15803d; }
+.badge-overdue      { background: #fee2e2; color: #b91c1c; }
+
+/* Просроченная задача — светло-красный фон */
+.task-item.overdue {
+  background: #fef2f2;
+}
+
+/* ===== КНОПКИ ДЕЙСТВИЙ В КАРТОЧКЕ ===== */
+.task-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.task-status-select {
+  --pico-form-element-spacing-vertical: 0.3rem;
+  --pico-form-element-spacing-horizontal: 0.5rem;
+  margin-bottom: 0;
+  font-size: 14px;
+}
+
+/* ===== РЕЖИМ РЕДАКТИРОВАНИЯ ===== */
+.edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.edit-form > input {
+  width: 100%;
+}
+
+.edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.edit-row > * {
+  flex: 1 1 140px;
+}
+
+.edit-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ===== СООБЩЕНИЕ ДЛЯ ПОЛЬЗОВАТЕЛЯ ===== */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 20px;
+  border: 1px solid;
+  border-radius: var(--radius-lg);
+  font-size: 15px;
+}
+
+/* Ошибку сохранения видно и после прокрутки вниз: форма и список задач
+   ниже первого экрана, а сообщение стоит над ними */
+.notice-save-error {
+  position: sticky;
+  top: 8px;
+  z-index: 15; /* ниже всплывающего сообщения .toast (20) */
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+.notice-data       { background: #fef3c7; border-color: #fcd34d; color: #78350f; }
+.notice-info       { background: #dbeafe; border-color: #93c5fd; color: #1e3a8a; }
+
+.notice-text {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.notice-close {
+  --pico-background-color: transparent;
+  --pico-border-color: currentColor;
+  --pico-color: inherit;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.7;
+}
+
+.notice-close:is(:hover, :active, :focus) {
+  --pico-background-color: transparent;
+  --pico-border-color: currentColor;
+  --pico-color: inherit;
+  opacity: 1;
+}
+
+/* --- Узкие экраны --- */
+@media (max-width: 480px) {
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .task-item {
+    flex-wrap: wrap;
+  }
+
+  /* Кнопки действий переносятся на отдельную строку */
+  .task-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+/* ===== АККАУНТ ===== */
+article.card.auth {
+  padding: 14px 20px;
+}
+
+.auth-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.auth-status,
+.auth-user {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.auth-text {
+  font-size: 14px;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.auth-text strong {
+  color: var(--color-text);
+}
+
+.auth-mode-guest { background: #e5e7eb; color: #374151; }
+.auth-mode-cloud { background: #dbeafe; color: #1d4ed8; }
+
+.auth-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.auth-form input {
+  flex: 1 1 220px;
+  min-width: 0;
+  width: auto;
+  font-size: 15px;
+}
+
+.auth-hint {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
+.auth-hint:empty {
+  display: none;
+}
+
+/* Неактивные кнопки (идёт запрос к серверу): прозрачность задаёт Pico */
+.task-edit:disabled,
+.task-delete:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Задача, по которой идёт запрос к серверу */
+.task-item.pending {
+  opacity: 0.6;
+}
+
+/* ===== РАБОЧИЕ ПЕРИОДЫ ===== */
+.period-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+}
+
+.period-list > li {
+  list-style: none;
+}
+
+.period-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.period-info {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.period-dates {
+  display: block;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+}
+
+.period-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.period-active-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 12px;
+}
+
+/* ===== ПРИВЯЗКА ТЕЛЕФОНА ===== */
+.auth-phone {
+  margin-top: 10px;
+}
+
+.auth-phone-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.auth-phone-row input {
+  flex: 1 1 180px;
+  min-width: 0;
+  width: auto;
+}
+
+/* ===== ПРИВЯЗКА ЧЕРЕЗ WHATSAPP ===== */
+.auth-wa-pending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.auth-wa-code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 1.1em;
+  letter-spacing: 0.05em;
+  user-select: all;
+}
+
+.auth-wa-open {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* ===== СРОКИ РЯДОМ ===== */
+.due-msg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  font-size: 15px;
+}
+
+.due-msg > span {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.due-msg button {
+  margin-bottom: 0;
+}
+
+.due-msg-info  { background: #dbeafe; color: #1e3a8a; margin-bottom: 12px; }
+.due-msg-error { background: #fee2e2; color: #991b1b; }
+.due-msg-warn  { background: #fef3c7; color: #78350f; }
+.due-msg-ok    { background: #dcfce7; color: #14532d; }
+
+/* Заголовок карточки с кнопкой справа */
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+article.card .card-head h2 {
+  margin: 0;
+}
+
+.card-head button {
+  margin-bottom: 0;
+}
+
+/* ===== НАСТРОЙКИ НАПОМИНАНИЙ ===== */
+#settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+}
+
+#settings-form fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+#settings-form legend {
+  float: none;
+  width: auto;
+  margin: 0;
+  padding: 0 6px;
+  font-weight: 700;
+}
+
+#settings-form fieldset:disabled {
+  opacity: 0.55;
+}
+
+#settings-form .due-msg-info {
+  margin-bottom: 0;
+}
+
+.settings-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+}
+
+.settings-option input {
+  flex: none;
+  margin: 3px 0 0;
+}
+
+.settings-option small {
+  display: block;
+  color: var(--color-muted);
+  font-size: 14px;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-actions button {
+  width: auto;
+  margin: 0;
+}
+
+.due-note {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-muted);
+}
+
+.due-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  text-align: center;
+}
+
+.due-empty button {
+  margin-bottom: 0;
+}
+
+.due-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.due-skeleton i {
+  height: 44px;
+  border-radius: var(--radius);
+  background: var(--color-border);
+  animation: due-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes due-pulse {
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .due-skeleton i { animation: none; }
+}
+
+.due-group + .due-group {
+  margin-top: 14px;
+}
+
+article.card .due-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+article.card .due-overdue .due-title { color: #b91c1c; }
+article.card .due-today .due-title   { color: #92400e; }
+article.card .due-soon .due-title    { color: var(--color-primary); }
+
+.due-count {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--color-border);
+  color: var(--color-text);
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+.due-list {
+  margin: 0;
+  padding: 0;
+}
+
+.due-list > li {
+  list-style: none;
+}
+
+.due-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-left-width: 6px;       /* цветная полоска приоритета, как в списке */
+  border-radius: var(--radius);
+}
+
+.due-item.priority-low    { border-left-color: var(--priority-low); }
+.due-item.priority-medium { border-left-color: var(--priority-medium); }
+.due-item.priority-high   { border-left-color: var(--priority-high); }
+
+.due-info {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.due-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.due-overdue .due-chip { background: #fee2e2; color: #b91c1c; }
+.due-today .due-chip   { background: #fef3c7; color: #78350f; }
+
+.due-item button.due-done {
+  margin: 0 0 0 auto;           /* всегда справа, даже без метки */
+  padding: 0.25rem 0.75rem;
+  font-size: 14px;
+}
+
+/* Всплывающее сообщение внизу экрана */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 20;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 10px 16px;
+  border-radius: var(--radius);
+  background: var(--color-text);
+  color: #fff;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+/* Атрибут hidden всегда скрывает элемент, даже если у класса задан display
+   (иначе .form-field и .card показывали бы скрытые поле «Период» и блок периодов) */
+[hidden] {
+  display: none !important;
+}

@@ -1,0 +1,19 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: повторная доставка сообщения обрабатывается заново",
+  "breaks_rule": "Тот же MessageSid не выполняет действие второй раз",
+  "expected_failures": [
+    "T5.5"
+  ],
+  "replace": [
+    {
+      "from": "  if found then\n    return v_msg.result || jsonb_build_object('duplicate', true);\n  end if;\n",
+      "to": "  -- КОНТРОЛЬНАЯ ОШИБКА: повторная доставка не распознаётся\n"
+    },
+    {
+      "from": "          case when v_pending then null else clock_timestamp() end);",
+      "to": "          case when v_pending then null else clock_timestamp() end) on conflict do nothing;"
+    }
+  ]
+}

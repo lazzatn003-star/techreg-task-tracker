@@ -1,0 +1,11 @@
+{
+  "title": "У сервера все права на журнал: строку можно удалить или написать в обход функций",
+  "expected_failures": ["L8", "L9"],
+  "replace": [
+    {
+      "file": "log",
+      "from": "grant select on table public.reminder_log to service_role;",
+      "to": "grant all on table public.reminder_log to service_role;"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: номер привязывается по одному коду, без ответа «ДА»",
+  "breaks_rule": "Привязка только после отдельного согласия владельца номера",
+  "expected_failures": [
+    "T5.24"
+  ],
+  "replace": [
+    {
+      "from": "        v_result := jsonb_build_object('status', 'awaiting_consent', 'email_masked', v_email,",
+      "to": "        v_pending := true; v_user := v_row.user_id; -- КОНТРОЛЬНАЯ ОШИБКА\n        v_result := jsonb_build_object('status', 'verified', 'user_id', v_row.user_id, 'phone', v_phone, 'email_masked', v_email,"
+    }
+  ]
+}

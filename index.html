@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+  <!-- Кодировка, чтобы русский текст отображался правильно -->
+  <meta charset="UTF-8">
+  <!-- Настройка для корректного вида на телефонах -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TechReg Task Tracker</title>
+  <!-- Готовый набор компонентов Pico CSS 2.1.1 (кнопки, поля, формы, карточки).
+       integrity — браузер проверит, что файл с CDN не подменён. -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/picocss/2.1.1/pico.min.css" integrity="sha384-L1dWfspMTHU/ApYnFiMz2QID/PlP1xCW9visvBdbEkOLkSSWsP6ZJWhPw6apiXxU" crossorigin="anonymous">
+  <!-- Наше оформление: 5 токенов передаются в переменные Pico + раскладка -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ШАПКА -->
+  <header class="header">
+    <h1>TechReg Task Tracker</h1>
+    <p class="subtitle">Учебный проект ProductMasters</p>
+  </header>
+
+  <main class="container">
+
+    <!-- СООБЩЕНИЕ ДЛЯ ПОЛЬЗОВАТЕЛЯ (ошибки сохранения, повреждённые данные) -->
+    <div id="notice" class="notice" role="alert" hidden>
+      <span id="notice-text" class="notice-text"></span>
+      <button type="button" id="notice-close" class="notice-close" aria-label="Закрыть сообщение">✕</button>
+    </div>
+
+    <!-- АККАУНТ (Этап 4): гостевой режим или вход по ссылке из письма -->
+    <article class="card auth" aria-label="Аккаунт">
+      <div class="auth-row">
+        <div class="auth-status">
+          <span id="auth-mode" class="badge auth-mode-guest">Проверка входа…</span>
+          <span id="auth-text" class="auth-text"></span>
+        </div>
+        <div id="auth-user" class="auth-user" hidden>
+          <span class="auth-text">Вы вошли как <strong id="auth-user-email"></strong></span>
+          <!-- Способы входа этого аккаунта (user.app_metadata.providers): email, google… -->
+          <span id="auth-user-providers" class="auth-text" hidden></span>
+          <button type="button" id="auth-logout" class="btn-secondary">Выйти</button>
+        </div>
+      </div>
+
+      <!-- Привязка телефона к аккаунту: Supabase Auth, код из SMS (видна, если включена в config.js) -->
+      <div id="auth-phone" class="auth-phone" hidden>
+        <span id="auth-phone-status" class="auth-text"></span>
+        <div class="auth-phone-row">
+          <input type="tel" id="auth-phone-input" placeholder="+79991234567" aria-label="Номер телефона" autocomplete="tel">
+          <button type="button" id="auth-phone-send" class="btn-secondary">Получить код</button>
+        </div>
+        <div class="auth-phone-row" id="auth-phone-code-row" hidden>
+          <input type="text" id="auth-phone-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Код из SMS" aria-label="Код из SMS">
+          <button type="button" id="auth-phone-verify" class="btn-secondary">Подтвердить телефон</button>
+        </div>
+      </div>
+
+      <!-- Привязка номера через WhatsApp: код из приложения отправляется в WhatsApp (видна, если включена в config.js) -->
+      <div id="auth-wa" class="auth-phone" hidden>
+        <span id="auth-wa-status" class="auth-text"></span>
+        <div class="auth-phone-row">
+          <input type="tel" id="auth-wa-input" placeholder="+79991234567" aria-label="Номер WhatsApp" autocomplete="tel">
+          <button type="button" id="auth-wa-request" class="btn-secondary">Получить код для WhatsApp</button>
+        </div>
+        <div id="auth-wa-pending" class="auth-wa-pending" hidden>
+          <span class="auth-text">Код: <strong id="auth-wa-code" class="auth-wa-code"></strong></span>
+          <a id="auth-wa-open" class="btn-secondary auth-wa-open" href="#" target="_blank" rel="noopener noreferrer">Открыть WhatsApp</a>
+          <button type="button" id="auth-wa-check" class="btn-secondary">Я отправил код — проверить</button>
+        </div>
+        <div class="auth-phone-row">
+          <button type="button" id="auth-wa-unlink" class="btn-secondary" hidden>Отвязать номер</button>
+        </div>
+      </div>
+
+      <!-- Перенос гостевых задач в аккаунт: только по нажатию и после подтверждения -->
+      <div class="auth-row">
+        <button type="button" id="auth-import" class="btn-secondary" hidden>Перенести гостевые задачи в аккаунт</button>
+      </div>
+
+      <form id="auth-form" class="auth-form" hidden>
+        <input type="email" id="auth-email" placeholder="Ваш email" aria-label="Email для входа" autocomplete="email" required>
+        <button type="submit" id="auth-submit" class="btn btn-small">Получить ссылку для входа</button>
+        <!-- Показывается, только если вход через Google настроен (config.js) -->
+        <button type="button" id="auth-google" class="btn-secondary" hidden>Войти через Google</button>
+      </form>
+
+      <!-- Вход по номеру телефона, уже подтверждённому в аккаунте (видна, если включена в config.js).
+           Новый пользователь по номеру не создаётся. -->
+      <div id="auth-phone-login" class="auth-phone" hidden>
+        <span class="auth-text">Или войдите по номеру телефона, привязанному к аккаунту:</span>
+        <div class="auth-phone-row">
+          <input type="tel" id="auth-login-phone" placeholder="+79991234567" aria-label="Номер телефона для входа" autocomplete="tel">
+          <button type="button" id="auth-login-send" class="btn-secondary">Получить код для входа</button>
+        </div>
+        <div class="auth-phone-row" id="auth-login-code-row" hidden>
+          <input type="text" id="auth-login-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Код" aria-label="Код для входа">
+          <button type="button" id="auth-login-verify" class="btn-secondary">Войти</button>
+        </div>
+      </div>
+
+      <p id="auth-hint" class="auth-hint"></p>
+    </article>
+
+    <!-- ВИД #tasks (главный): задачи. Любой неизвестный адрес открывает его -->
+    <div id="view-tasks">
+
+    <!-- ПАНЕЛЬ СТАТИСТИКИ (Этап 3) -->
+    <section class="stats" aria-label="Статистика задач">
+      <div class="stat">
+        <span class="stat-value" id="stat-total">0</span>
+        <span class="stat-label">Всего</span>
+      </div>
+      <div class="stat stat-done">
+        <span class="stat-value" id="stat-done">0</span>
+        <span class="stat-label">Выполнено</span>
+      </div>
+      <div class="stat stat-progress">
+        <span class="stat-value" id="stat-progress">0</span>
+        <span class="stat-label">В работе</span>
+      </div>
+      <div class="stat stat-overdue">
+        <span class="stat-value" id="stat-overdue">0</span>
+        <span class="stat-label">Просрочено</span>
+      </div>
+    </section>
+
+    <!-- СРОКИ РЯДОМ: напоминания о сроках по уже загруженным задачам (расчёт — reminders.js) -->
+    <article class="card" id="due-section" aria-labelledby="due-heading">
+      <div class="card-head">
+        <h2 id="due-heading">Сроки рядом</h2>
+        <button type="button" id="due-settings" class="btn-secondary">Настроить напоминания</button>
+      </div>
+      <div id="due-guest" class="due-msg due-msg-info" hidden>
+        <span>Гостевой режим: напоминания видны только пока страница открыта. Письма приходят только в аккаунте.</span>
+        <button type="button" id="due-login" class="btn-secondary">Войти</button>
+      </div>
+      <div id="due-body"></div>
+    </article>
+
+    <!-- ФОРМА ДОБАВЛЕНИЯ ЗАДАЧИ -->
+    <article class="card">
+      <h2>Новая задача</h2>
+      <form id="task-form" class="task-form">
+        <label for="task-title">Название задачи</label>
+        <input type="text" id="task-title" placeholder="Например: Подготовить отчёт" maxlength="1000" required>
+
+        <div class="form-row">
+          <div class="form-field">
+            <label for="task-priority">Приоритет</label>
+            <select id="task-priority">
+              <option value="low">Низкий</option>
+              <option value="medium" selected>Средний</option>
+              <option value="high">Высокий</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label for="task-deadline">Срок</label>
+            <input type="date" id="task-deadline">
+          </div>
+
+          <!-- Только в аккаунте, когда есть рабочие периоды -->
+          <div class="form-field" id="task-period-field" hidden>
+            <label for="task-period">Период</label>
+            <select id="task-period"></select>
+          </div>
+        </div>
+
+        <button type="submit" class="btn">Добавить</button>
+      </form>
+    </article>
+
+    <!-- РАБОЧИЕ ПЕРИОДЫ (только в аккаунте; правила проверяет база данных) -->
+    <article class="card" id="periods-section" aria-label="Рабочие периоды" hidden>
+      <h2>Рабочие периоды</h2>
+      <p class="auth-hint">Активным может быть только один период. Период, к которому привязаны задачи, удалить нельзя.</p>
+      <ul id="period-list" class="period-list"></ul>
+      <form id="period-form" class="task-form">
+        <label for="period-title">Название периода</label>
+        <input type="text" id="period-title" placeholder="Например: Сезон осень 2026" maxlength="200" required>
+        <div class="form-row">
+          <div class="form-field">
+            <label for="period-start">Начало</label>
+            <input type="date" id="period-start" required>
+          </div>
+          <div class="form-field">
+            <label for="period-end">Окончание</label>
+            <input type="date" id="period-end">
+          </div>
+        </div>
+        <label class="period-active-label"><input type="checkbox" id="period-active"> Сделать активным</label>
+        <button type="submit" class="btn">Добавить период</button>
+      </form>
+    </article>
+
+    <!-- СПИСОК ЗАДАЧ -->
+    <article class="card">
+      <h2>Список задач</h2>
+
+      <!-- ПОИСК И ФИЛЬТРЫ (Этап 3) -->
+      <div class="toolbar">
+        <input type="search" id="search-input" placeholder="Поиск по названию" aria-label="Поиск по названию">
+        <select id="filter-status" aria-label="Фильтр по статусу">
+          <option value="all">Все статусы</option>
+          <option value="todo">К выполнению</option>
+          <option value="in_progress">В работе</option>
+          <option value="done">Готово</option>
+        </select>
+        <select id="filter-priority" aria-label="Фильтр по приоритету">
+          <option value="all">Все приоритеты</option>
+          <option value="low">Низкий</option>
+          <option value="medium">Средний</option>
+          <option value="high">Высокий</option>
+        </select>
+        <button type="button" id="filter-reset" class="btn-secondary">Сбросить</button>
+      </div>
+
+      <ul id="task-list" class="task-list">
+        <!-- Сюда JavaScript добавляет задачи -->
+      </ul>
+      <p id="empty-message" class="empty-message">Задач пока нет</p>
+    </article>
+
+    <!-- АДМИН: ВСЕ ЗАДАЧИ (только для роли admin; доступ проверяет сервер — функция admin_list_tasks) -->
+    <article class="card" id="admin-section" aria-label="Админ: все задачи" hidden>
+      <h2>Админ: все задачи</h2>
+      <p class="auth-hint">Задачи всех пользователей, только просмотр. Изменить или удалить чужую задачу нельзя.</p>
+      <div class="period-actions">
+        <button type="button" id="admin-refresh" class="btn-secondary">Обновить</button>
+      </div>
+      <p id="admin-status" class="auth-hint" role="status"></p>
+      <ul id="admin-list" class="period-list admin-list"></ul>
+    </article>
+
+    </div>
+
+    <!-- ВИД #reminders: настройки напоминаний (гость — в localStorage этого браузера) -->
+    <div id="view-reminders" hidden>
+      <article class="card" aria-labelledby="settings-heading">
+        <div class="card-head">
+          <h2 id="settings-heading">Напоминания</h2>
+          <button type="button" id="settings-back" class="btn-secondary">← К задачам</button>
+        </div>
+
+        <!-- Вместо формы: проверка входа, загрузка и ошибка настроек аккаунта, нет доступа -->
+        <div id="settings-unavailable" role="status" aria-live="polite" hidden></div>
+
+        <form id="settings-form" novalidate>
+          <fieldset>
+            <legend>В приложении</legend>
+            <label class="settings-option"><input type="checkbox" id="set-in-app">
+              <span>Показывать блок «Сроки рядом»<small>Работает и в гостевом режиме, пока страница открыта.</small></span></label>
+          </fieldset>
+
+          <div id="settings-mail-lock" class="due-msg due-msg-info" hidden>
+            <span>Письма доступны только в аккаунте: сервер знает ваш email и задачи.</span>
+            <button type="button" id="settings-login" class="btn-secondary">Войти</button>
+          </div>
+          <fieldset id="settings-mail">
+            <legend>Письма</legend>
+            <label class="settings-option"><input type="checkbox" id="set-email">
+              <span>Присылать письмо-сводку<small>Одно письмо в день на <strong id="set-email-address">email аккаунта</strong>, в 08:00 по Астане. Если напоминать нечего, письма нет.</small></span></label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Когда напоминать</legend>
+            <label class="settings-option"><input type="checkbox" id="set-d3"><span>За 3 дня до срока</span></label>
+            <label class="settings-option"><input type="checkbox" id="set-d1"><span>За 1 день до срока</span></label>
+            <label class="settings-option"><input type="checkbox" id="set-d0"><span>В день срока</span></label>
+            <label class="settings-option"><input type="checkbox" id="set-overdue">
+              <span>О просроченных каждый день<small>Пока задача не отмечена «Готово». Отложить напоминание нельзя.</small></span></label>
+          </fieldset>
+
+          <div id="settings-message" role="status" aria-live="polite"></div>
+          <div class="settings-actions">
+            <button type="submit" id="settings-save" class="btn">Сохранить</button>
+            <button type="button" id="settings-cancel" class="btn-secondary">Отмена</button>
+          </div>
+        </form>
+      </article>
+    </div>
+
+  </main>
+
+  <!-- Всплывающее сообщение об успехе («Готово» в блоке «Сроки рядом») -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- ПОДВАЛ -->
+  <footer class="footer">
+    <p>TechReg Task Tracker · ProductMasters</p>
+  </footer>
+
+  <!-- Подключаем логику в конце, когда страница уже загружена -->
+  <!-- Официальная библиотека Supabase (точная версия, проверка целостности файла) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"
+          integrity="sha384-TcHRA3zBbn+Lexh5n+Oil4guNPOS3rjNDpGRAN46u/s/mB2IZ50ceC6TYDU2yvgK"
+          crossorigin="anonymous"></script>
+  <!-- Публичные настройки Supabase (Project URL и publishable key) -->
+  <script src="config.js"></script>
+  <!-- Вход и работа с задачами в Supabase -->
+  <script src="cloud.js"></script>
+  <!-- Расчёт напоминаний о сроках -->
+  <script src="reminders.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

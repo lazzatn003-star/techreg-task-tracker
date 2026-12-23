@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>HARD №18 — тесты</title>
+</head>
+<body>
+<pre id="out">RUNNING</pre>
+<script type="module">
+// Параметры: ?suite=1|2|3|4|5|6|7&variant=correct|<имя контрольной ошибки из sql/broken>
+import { createDb, createReport } from './harness.js';
+
+const params = new URLSearchParams(location.search);
+const suite = params.get('suite');
+const variant = params.get('variant') || 'correct';
+const SUITES = {
+  '1': './test1_import.js',
+  '2': './test2_periods.js',
+  '3': './test3_identities.js',
+  '4': './test4_codes.js',
+  '5': './test5_whatsapp.js',
+  '6': './test6_whatsapp_apply.js',
+  '7': './test7_roles.js'
+};
+const report = createReport(suite, variant);
+let extra = {};
+
+try {
+  if (!SUITES[suite]) {
+    throw new Error('Неизвестный набор тестов: ' + suite);
+  }
+  const { db, patch, version, migrations } = await createDb(variant === 'correct' ? null : variant,
+    { prodLike: suite === '5' || suite === '6' || suite === '7', skip004: suite === '6' || suite === '7' });
+  db.__migrations = migrations;
+  extra = {
+    environment: 'PGlite 0.5.13 (настоящий PostgreSQL в WebAssembly) + имитация окружения Supabase (docs/hard18/sql/000_supabase_test_stub.sql)',
+    postgres: version,
+    browser: navigator.userAgent,
+    broken: patch ? { name: variant, title: patch.title, expected_failures: patch.expected_failures } : null
+  };
+  const mod = await import(SUITES[suite]);
+  await mod.run(db, report);
+} catch (e) {
+  report.check('SETUP', 'Подготовка тестовой базы и запуск', false, String(e && e.message || e));
+}
+
+const result = report.result(Object.assign({ finished_at: new Date().toISOString() }, extra));
+document.getElementById('out').textContent = JSON.stringify(result, null, 2);
+await fetch('/result', { method: 'POST', body: JSON.stringify(result) });
+</script>
+</body>
+</html>

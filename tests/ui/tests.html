@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>audit</title></head>
+<body>
+<pre id="out">RUNNING</pre>
+<div id="frames"></div>
+<script src="harness.js"></script>
+<script>
+
+const results = [];
+function check(id, name, cond, detail) {
+  results.push({ id: id, name: name, pass: !!cond, detail: detail === undefined ? '' : String(detail) }); document.getElementById('out').textContent = 'PROGRESS ' + id;
+}
+function today(off) {
+  const d = new Date(); d.setDate(d.getDate() + (off || 0));
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function stored() { return JSON.parse(localStorage.getItem(KEY) || 'null'); }
+
+function addVia(w, title, prio, deadline) {
+  const d = w.document;
+  d.getElementById('task-title').value = title;
+  d.getElementById('task-priority').value = prio || 'medium';
+  d.getElementById('task-deadline').value = deadline || '';
+  d.getElementById('task-form').requestSubmit();
+}
+function items(w) { return Array.from(w.document.querySelectorAll('#task-list > li.task-item')); }
+// Выполненные уходят в нижнюю группу, поэтому после смены статуса задачу ищем по названию
+function row(w, title) { return items(w).find(i => (i.querySelector('.task-title') || {}).textContent === title); }
+function order(w) { return Array.from(w.document.querySelectorAll('#task-list > li')).map(l => (l.querySelector('.task-title') || l).textContent).join(' | '); }
+function stats(w) {
+  const g = function (id) { return w.document.getElementById(id).textContent; };
+  return [g('stat-total'), g('stat-done'), g('stat-progress'), g('stat-overdue')].join('/');
+}
+function fire(el, type) { el.dispatchEvent(new el.ownerDocument.defaultView.Event(type, { bubbles: true })); }
+
+async function run() {
+  localStorage.clear();
+  let f = await makeFrame(); let w = f.contentWindow; let d = w.document;
+
+  // T1
+  check('T01', 'Пустой старт: статистика 0/0/0/0 и "Задач пока нет"',
+    stats(w) === '0/0/0/0' && !d.getElementById('empty-message').hidden && d.getElementById('empty-message').textContent === 'Задач пока нет' && w.__errors.length === 0, stats(w));
+
+  // T2 add
+  addVia(w, '  Подготовить отчёт  ', 'high', today(3));
+  let t = w.eval('tasks')[0];
+  check('T02', 'Создание: название обрезано, приоритет/срок/статус todo, сохранено',
+    t && t.title === 'Подготовить отчёт' && t.priority === 'high' && t.deadline === today(3) && t.status === 'todo' && stored().length === 1 && items(w).length === 1,
+    JSON.stringify(t));
+  check('T03', 'Форма очищена после добавления, приоритет сброшен на medium',
+    d.getElementById('task-title').value === '' && d.getElementById('task-priority').value === 'medium' && d.getElementById('task-deadline').value === '');
+
+  check('T03b', 'После добавления видно сообщение «Задача сохранена»',
+    !d.getElementById('toast').hidden && d.getElementById('toast').textContent === 'Задача сохранена');
+  const realSetItem = w.Storage.prototype.setItem;
+  w.Storage.prototype.setItem = function () { throw new Error('quota'); };
+  addVia(w, 'Не запишется');
+  w.Storage.prototype.setItem = realSetItem;
+  check('T03c', 'Память не пишется: сообщения «Задача сохранена» нет', d.getElementById('toast').hidden);
+  w.eval('tasks.shift(); saveTasks(); renderTasks();');
+
+  // T4 whitespace
+  addVia(w, '    ');
+  check('T04', 'Название из пробелов: alert, задача не создана', w.__alerts.length === 1 && w.eval('tasks').length === 1, w.__alerts.join('|'));
+  // T5 empty -> HTML required blocks
+  d.getElementById('task-title').value = '';
+  const okValid = d.getElementById('task-form').checkValidity();
+  check('T05', 'Пустое название блокируется атрибутом required', okValid === false);
+
+  // T6 invalid priority directly
+  w.addTask('Тест приоритета', 'urgent', '');
+  check('T06', 'Неизвестный приоритет заменяется на medium', w.eval('tasks')[0].priority === 'medium');
+
+  // T7 order newest first
+  check('T07', 'Новые задачи добавляются в начало', w.eval('tasks')[0].title === 'Тест приоритета');
+
+  // T8 XSS
+  const payload = '<img src=x onerror="window.parent.__xss=1"><script>window.parent.__xss=2<\/script>"\'&';
+  addVia(w, payload, 'low', '');
+  await new Promise(r => setTimeout(r, 200));
+  const li = items(w)[0];
+  check('T08', 'XSS: HTML в названии выводится как текст, не исполняется',
+    !window.__xss && li.querySelector('img') === null && li.querySelector('script') === null && li.querySelector('.task-title').textContent === payload,
+    li.querySelector('.task-title').textContent);
+  check('T09', 'XSS: aria-label кнопок содержит текст без создания элементов',
+    li.querySelector('.task-delete').getAttribute('aria-label').indexOf('<img') !== -1 && !window.__xss);
+
+  // T10 checkbox toggle
+  localStorage.clear(); f.remove();
+  f = await makeFrame(); w = f.contentWindow; d = w.document;
+  addVia(w, 'A', 'low', ''); addVia(w, 'B', 'medium', ''); addVia(w, 'C', 'high', '');
+  let cb = items(w)[0].querySelector('.task-checkbox'); // C
+  cb.click();
+  check('T10', 'Галочка: статус done, класс done, статистика', w.eval('tasks')[0].status === 'done' && row(w, 'C').classList.contains('done') && stats(w) === '3/1/0/0' && stored()[0].status === 'done', stats(w));
+  check('T10b', 'Выполненная задача уходит вниз, под подзаголовок «Выполненные (1)»', order(w) === 'B | A | Выполненные (1) | C', order(w));
+  check('T10c', 'Кнопка изменения подписана словом «Изменить»', row(w, 'A').querySelector('.task-edit').textContent === 'Изменить' && row(w, 'C').querySelector('.task-edit').textContent === 'Изменить');
+  row(w, 'C').querySelector('.task-checkbox').click();
+  check('T10d', 'Снятая галочка: задача на прежнем месте, подзаголовка нет', order(w) === 'C | B | A', order(w));
+  check('T12', 'Снятие галочки: статус todo', w.eval('tasks')[0].status === 'todo' && stats(w) === '3/0/0/0');
+
+  // T13 status select
+  let sel = items(w)[1].querySelector('.task-status-select'); // B
+  sel.value = 'in_progress'; fire(sel, 'change');
+  check('T13', 'Выпадающий статус "В работе": статистика и метка', w.eval('tasks')[1].status === 'in_progress' && stats(w) === '3/0/1/0' && items(w)[1].querySelector('.status-in_progress') !== null && stored()[1].status === 'in_progress', stats(w));
+  // T14 checkbox on in_progress then uncheck
+  row(w, 'B').querySelector('.task-checkbox').click();
+  row(w, 'B').querySelector('.task-checkbox').click();
+  check('T14', 'Галочка вкл/выкл у задачи "В работе" возвращает в "К выполнению" (in_progress теряется)', w.eval('tasks')[1].status === 'todo', w.eval('tasks')[1].status);
+  // T15 setStatus invalid
+  w.setStatus(w.eval('tasks')[0].id, 'hacked');
+  check('T15', 'Недопустимый статус через setStatus игнорируется', w.eval('tasks')[0].status === 'todo');
+
+  // T16 edit
+  items(w)[2].querySelector('.task-edit').click(); // A
+  let ed = items(w)[2];
+  check('T16', 'Редактирование: открывается форма, фокус в поле названия', ed.classList.contains('editing') && d.activeElement === ed.querySelector('.edit-title'));
+  ed.querySelector('.edit-title').value = '  A изменена ';
+  ed.querySelector('.edit-priority').value = 'high';
+  ed.querySelector('.edit-deadline').value = today(5);
+  ed.querySelector('.edit-status').value = 'in_progress';
+  ed.querySelector('.edit-form').requestSubmit();
+  let a = w.eval('tasks')[2];
+  check('T17', 'Редактирование: все поля сохранены, режим закрыт, сохранено в storage',
+    a.title === 'A изменена' && a.priority === 'high' && a.deadline === today(5) && a.status === 'in_progress' && w.eval('editingId') === null && stored()[2].title === 'A изменена', JSON.stringify(a));
+  // T18 edit empty
+  items(w)[2].querySelector('.task-edit').click();
+  ed = items(w)[2]; ed.querySelector('.edit-title').value = '   ';
+  w.__alerts = [];
+  ed.querySelector('.edit-form').requestSubmit();
+  check('T18', 'Редактирование с пустым названием: alert, данные не изменены', w.__alerts.length === 1 && w.eval('tasks')[2].title === 'A изменена' && items(w)[2].classList.contains('editing'));
+  // T19 escape
+  ed = items(w)[2];
+  ed.querySelector('.edit-title').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  check('T19', 'Esc отменяет редактирование', w.eval('editingId') === null && !items(w)[2].classList.contains('editing'));
+  // T20 cancel button
+  items(w)[2].querySelector('.task-edit').click();
+  items(w)[2].querySelector('.edit-title').value = 'не сохранять';
+  items(w)[2].querySelector('.btn-secondary').click();
+  check('T20', 'Кнопка "Отмена" не сохраняет изменения', w.eval('tasks')[2].title === 'A изменена');
+  // T21 unsaved edit lost on search
+  items(w)[2].querySelector('.task-edit').click();
+  items(w)[2].querySelector('.edit-title').value = 'Несохранённый ввод';
+  fire(items(w)[2].querySelector('.edit-title'), 'input');
+  const s = d.getElementById('search-input');
+  s.value = 'a'; fire(s, 'input');
+  const edNow = d.querySelector('.edit-title');
+  check('T21', 'ИСПР.4: ввод в поиск во время редактирования сохраняет несохранённые правки',
+    edNow && edNow.value === 'Несохранённый ввод', edNow ? 'поле теперь: ' + edNow.value : 'форма исчезла');
+  s.value = 'zzz'; fire(s, 'input');
+  check('T22', 'Редактируемая задача скрыта фильтром — editingId остаётся активным', w.eval('editingId') !== null);
+  s.value = ''; fire(s, 'input');
+  check('T22b', 'ИСПР.4: правки сохраняются, когда скрытая фильтром задача снова видна', d.querySelector('.edit-title') && d.querySelector('.edit-title').value === 'Несохранённый ввод');
+  w.cancelEdit();
+  check('T22c', 'Отмена после черновика: задача не изменена, черновик очищен', w.eval('tasks')[2].title === 'A изменена' && w.eval('editDraft') === null);
+  // T23 checkbox elsewhere while editing
+  items(w)[2].querySelector('.task-edit').click();
+  items(w)[2].querySelector('.edit-title').value = 'Правка 2'; fire(items(w)[2].querySelector('.edit-title'), 'input');
+  const p2 = items(w)[2].querySelector('.edit-priority'); p2.value = 'low'; fire(p2, 'change');
+  items(w)[0].querySelector('.task-checkbox').click();
+  check('T23', 'ИСПР.4: действие с другой задачей во время редактирования сохраняет правки (название и приоритет)', d.querySelector('.edit-title') && d.querySelector('.edit-title').value === 'Правка 2' && d.querySelector('.edit-priority').value === 'low', d.querySelector('.edit-title') && d.querySelector('.edit-title').value);
+  // T23b switch to another task with unsaved changes -> confirm
+  w.__confirms = []; w.__confirmAnswer = false;
+  row(w, 'B').querySelector('.task-edit').click();
+  check('T23b', 'ИСПР.4: переход к редактированию другой задачи с правками спрашивает подтверждение; "Отмена" оставляет черновик',
+    w.__confirms.length === 1 && w.eval('editingId') === w.eval('tasks')[2].id && d.querySelector('.edit-title').value === 'Правка 2', w.__confirms[0]);
+  w.__confirmAnswer = true;
+  row(w, 'B').querySelector('.task-edit').click();
+  check('T23c', 'Подтверждение отмены правок: открыта другая задача, старая не изменена', w.eval('editingId') === w.eval('tasks')[1].id && w.eval('tasks')[2].title === 'A изменена');
+  // save from draft after rerender
+  d.querySelector('.edit-title').value = 'B через черновик'; fire(d.querySelector('.edit-title'), 'input');
+  s.value = 'b'; fire(s, 'input'); s.value = ''; fire(s, 'input');
+  d.querySelector('.edit-form').requestSubmit();
+  check('T23d', 'Сохранение после перерисовки берёт значения из черновика', w.eval('tasks')[1].title === 'B через черновик' && stored()[1].title === 'B через черновик');
+  w.__confirms = [];
+
+  // Search & filters
+  localStorage.clear(); f.remove();
+  f = await makeFrame(); w = f.contentWindow; d = w.document;
+  addVia(w, 'Ёлка новогодняя', 'low', '');
+  addVia(w, 'Отчёт квартальный', 'high', '');
+  addVia(w, 'ОТЧЕТ годовой', 'medium', '');
+  addVia(w, 'Звонок клиенту', 'high', '');
+  w.setStatus(w.eval('tasks')[0].id, 'in_progress'); // Звонок
+  w.setStatus(w.eval('tasks')[2].id, 'done'); // Отчёт квартальный
+  const search = function (q) { s2.value = q; fire(s2, 'input'); return items(w).map(i => i.querySelector('.task-title').textContent); };
+  const s2 = d.getElementById('search-input');
+  let r = search('отчет');
+  check('T24', 'Поиск без учёта регистра и ё/е ("отчет" → 2 задачи)', r.length === 2, r.join(', '));
+  r = search('елка');
+  check('T25', 'Поиск "елка" находит "Ёлка"', r.length === 1 && r[0] === 'Ёлка новогодняя', r.join(', '));
+  r = search('  звонок  ');
+  check('T26', 'Поиск обрезает пробелы', r.length === 1);
+  r = search('несуществующее');
+  check('T27', 'Нет совпадений: "Ничего не найдено"', r.length === 0 && !d.getElementById('empty-message').hidden && d.getElementById('empty-message').textContent === 'Ничего не найдено');
+  check('T28', 'Статистика не зависит от фильтра', stats(w) === '4/1/1/0', stats(w));
+  search('');
+  const fs = d.getElementById('filter-status'), fp = d.getElementById('filter-priority');
+  fs.value = 'done'; fire(fs, 'change');
+  check('T29', 'Фильтр по статусу "Готово"', items(w).length === 1 && items(w)[0].textContent.indexOf('квартальный') !== -1);
+  fs.value = 'all'; fire(fs, 'change'); fp.value = 'high'; fire(fp, 'change');
+  check('T30', 'Фильтр по приоритету "Высокий"', items(w).length === 2);
+  fs.value = 'in_progress'; fire(fs, 'change');
+  check('T31', 'Комбинация фильтров статус+приоритет', items(w).length === 1 && items(w)[0].textContent.indexOf('Звонок') !== -1);
+  s2.value = 'отч'; fire(s2, 'input');
+  d.getElementById('filter-reset').click();
+  check('T32', 'Кнопка "Сбросить" очищает поиск и фильтры', items(w).length === 4 && s2.value === '' && fs.value === 'all' && fp.value === 'all');
+
+  // Delete
+  w.__confirmAnswer = false;
+  items(w)[0].querySelector('.task-delete').click();
+  check('T33', 'Удаление: подтверждение запрошено; "Отмена" — задача остаётся', w.__confirms.length === 1 && items(w).length === 4 && w.__confirms[0].indexOf('Звонок клиенту') !== -1, w.__confirms[0]);
+  w.__confirmAnswer = true;
+  items(w)[0].querySelector('.task-delete').click();
+  check('T34', 'Удаление с подтверждением: задача удалена, storage обновлён, статистика', items(w).length === 3 && stored().length === 3 && stats(w) === '3/1/0/0', stats(w));
+  while (items(w).length) items(w)[0].querySelector('.task-delete').click();
+  check('T35', 'Удаление всех задач: "Задач пока нет"', d.getElementById('empty-message').textContent === 'Задач пока нет' && !d.getElementById('empty-message').hidden);
+
+  // Overdue
+  addVia(w, 'Вчера', 'high', today(-1));
+  addVia(w, 'Сегодня', 'high', today(0));
+  addVia(w, 'Завтра', 'high', today(1));
+  addVia(w, 'Вчера готово', 'high', today(-1));
+  w.toggleTask(w.eval('tasks')[0].id);
+  addVia(w, 'Без срока', 'high', '');
+  const byTitle = n => items(w).find(i => i.querySelector('.task-title').textContent === n);
+  check('T36', 'Просрочка: вчерашний срок → класс overdue и метка "Просрочено"', byTitle('Вчера').classList.contains('overdue') && byTitle('Вчера').querySelector('.badge-overdue'));
+  check('T37', 'Срок "сегодня" и "завтра" не просрочены', !byTitle('Сегодня').classList.contains('overdue') && !byTitle('Завтра').classList.contains('overdue'));
+  check('T38', 'Выполненная задача с прошедшим сроком не просрочена', !byTitle('Вчера готово').classList.contains('overdue'));
+  check('T39', 'Без срока: "без срока", не просрочена', byTitle('Без срока').querySelector('.task-meta').textContent.indexOf('без срока') !== -1 && !byTitle('Без срока').classList.contains('overdue'));
+  check('T40', 'Статистика "Просрочено" = 1', stats(w).split('/')[3] === '1', stats(w));
+  check('T41', 'Формат даты ДД.ММ.ГГГГ', byTitle('Завтра').querySelector('.task-meta').textContent.indexOf(today(1).split('-').reverse().join('.')) !== -1, byTitle('Завтра').querySelector('.task-meta').textContent);
+  const due = byTitle('Завтра').querySelector('.task-due');
+  check('T41b', 'Срок отдельной строкой, жирнее остального', due && due.textContent === 'Срок: ' + today(1).split('-').reverse().join('.') && w.getComputedStyle(due).display === 'block' && w.getComputedStyle(due).fontWeight === '600', due && due.textContent);
+  w.addTask('Далёкое будущее', 'low', '20000-01-01');
+  check('T42', 'БАГ: срок с 5-значным годом (20000-01-01) считается просроченным', w.isOverdue(w.eval('tasks')[0]) === true, 'isOverdue=' + w.isOverdue(w.eval('tasks')[0]));
+
+  // Persistence
+  const before = JSON.stringify(w.eval('tasks'));
+  f.remove();
+  f = await makeFrame(); w = f.contentWindow; d = w.document;
+  check('T43', 'Сохранение: после перезагрузки задачи и статусы восстановлены', JSON.stringify(w.eval('tasks')) === before && items(w).length === 6);
+
+  // Migration stage 2
+  f.remove();
+  localStorage.setItem(KEY, JSON.stringify([
+    { id: '1', title: 'Старая готовая', priority: 'high', deadline: '2026-01-01', done: true },
+    { id: '2', title: 'Старая', priority: 'bogus', done: false },
+    { id: '3', title: 'Числовой срок', priority: 'low', deadline: 12345, status: 'todo' }
+  ]));
+  f = await makeFrame(); w = f.contentWindow; d = w.document;
+  let tt = w.eval('tasks');
+  check('T44', 'Миграция формата Этапа 2 (done → status)', tt[0].status === 'done' && tt[1].status === 'todo' && tt[1].priority === 'medium' && stored()[0].status === 'done' && stored()[0].done === undefined, JSON.stringify(stored()[0]));
+  check('T45', 'Нестроковый срок заменяется на пустой', tt[2].deadline === '' && w.__errors.length === 0);
+
+  // Corrupt JSON
+  f.remove();
+  localStorage.setItem(KEY, '[{"id":"1","title":"Важная задача"},');
+  f = await makeFrame(); w = f.contentWindow; d = w.document;
+  check('T46', 'Повреждённый JSON: приложение не падает, предупреждение в консоли', w.__errors.length === 0 && w.eval('tasks').length === 0 && w.__warns.length === 1, w.__warns[0]);
+  const backups = () => Object.keys(localStorage).filter(k => k.indexOf('techreg-tasks-backup-') === 0);
+  const corrupt = '[{"id":"1","title":"Важная задача"},';
+  check('T47', 'ИСПР.1: повреждённые данные сохранены в резервную копию без изменений',
+    backups().length === 1 && localStorage.getItem(backups()[0]) === corrupt, backups().join(','));
+  const nt = d.getElementById('notice');
+  check('T47b', 'ИСПР.1: пользователь видит сообщение с ключом резервной копии',
+    !nt.hidden && nt.classList.contains('notice-data') && nt.textContent.indexOf(backups()[0]) !== -1, nt.textContent.trim());
+  d.getElementById('notice-close').click();
+  check('T47c', 'Сообщение закрывается кнопкой ✕', nt.hidden);
+
+  // invalid records
+  f.remove(); localStorage.clear();
+  const mixed = JSON.stringify([{ id: 1, title: 'Числовой id' }, { id: 'x', title: 'Нормальная' }, null, { id: 'y' }]);
+  localStorage.setItem(KEY, mixed);
+  f = await makeFrame(); w = f.contentWindow; d = w.document;
+  check('T48', 'ИСПР.1: некорректные записи не теряются — полная копия исходных данных сохранена',
+    stored().length === 1 && stored()[0].id === 'x' && backups().length === 1 && localStorage.getItem(backups()[0]) === mixed && !d.getElementById('notice').hidden);
+
+  // valid data -> no backup, no notice
+  f.remove(); localStorage.clear();
+  localStorage.setItem(KEY, JSON.stringify([{ id: 'ok', title: 'Норм', priority: 'low', deadline: '', status: 'todo' }]));
+  f = await makeFrame(); w = f.contentWindow; d = w.document;
+  check('T48b', 'Корректные данные: копия не создаётся, сообщения нет', backups().length === 0 && d.getElementById('notice').hidden);
+
+  // corrupted + backup impossible -> protect
+  f.remove(); localStorage.clear();
+  localStorage.setItem(KEY, corrupt);
+  f = await makeFrame({ breakBackup: true }); w = f.contentWindow; d = w.document;
+  check('T48c', 'ИСПР.1: копия невозможна — повреждённые данные НЕ перезаписаны при запуске', localStorage.getItem(KEY) === corrupt);
+  addVia(w, 'Новая', 'low', '');
+  check('T48d', 'ИСПР.1: копия невозможна — данные не перезаписаны и после добавления, пользователь предупреждён',
+    localStorage.getItem(KEY) === corrupt && !d.getElementById('notice').hidden && d.getElementById('notice').classList.contains('notice-save-error') && items(w).length === 1, d.getElementById('notice').textContent.trim());
+  localStorage.clear();
+
+  // non-array
+  f.remove();
+  localStorage.setItem(KEY, '{"a":1}');
+  f = await makeFrame(); w = f.contentWindow;
+  check('T49', 'Не-массив в storage: пустой список без ошибок', w.eval('tasks').length === 0 && w.__errors.length === 0);
+
+  // duplicate ids
+  f.remove();
+  localStorage.setItem(KEY, JSON.stringify([{ id: 'd', title: 'Дубль 1' }, { id: 'd', title: 'Дубль 2' }]));
+  f = await makeFrame(); w = f.contentWindow;
+  items(w)[0].querySelector('.task-delete').click();
+  check('T50', 'Дубли id в storage: удаление одной задачи удаляет обе', w.eval('tasks').length === 0, 'осталось ' + w.eval('tasks').length);
+
+  // Storage failure
+  f.remove(); localStorage.clear();
+  f = await makeFrame({ breakSetItem: true }); w = f.contentWindow; d = w.document;
+  addVia(w, 'Без хранилища', 'low', '');
+  check('T51', 'Ошибка localStorage (квота): приложение не падает, задача видна', w.__errors.length === 0 && items(w).length === 1 && w.__warns.length >= 1);
+  const n2 = d.getElementById('notice');
+  check('T52', 'ИСПР.3: при ошибке сохранения на странице видно сообщение (role=alert)',
+    !n2.hidden && n2.getAttribute('role') === 'alert' && n2.classList.contains('notice-save-error') && n2.getBoundingClientRect().height > 0, n2.textContent.trim());
+  w.__storageBroken = false;
+  addVia(w, 'Хранилище снова работает', 'low', '');
+  check('T52b', 'ИСПР.3: после успешного сохранения сообщение об ошибке скрывается', n2.hidden && stored().length === 2);
+  f.remove();
+
+  // Multi-tab
+  localStorage.clear();
+  const fa = await makeFrame(), fb = await makeFrame();
+  const wa = fa.contentWindow, wb = fb.contentWindow;
+  const tick = () => new Promise(r => setTimeout(r, 100));
+  addVia(wa, 'Из вкладки A', 'low', '');
+  await tick();
+  check('T53a', 'ИСПР.2: вкладка B сразу показывает задачу, добавленную во вкладке A', items(wb).length === 1 && wb.eval('tasks')[0].title === 'Из вкладки A');
+  addVia(wb, 'Из вкладки B', 'low', '');
+  await tick();
+  check('T53', 'ИСПР.2: две вкладки больше не затирают данные друг друга', stored().length === 2 && items(wa).length === 2, JSON.stringify(stored().map(x => x.title)));
+  // editing in A, delete in B
+  items(wa)[1].querySelector('.task-edit').click();
+  wa.document.querySelector('.edit-title').value = 'черновик A'; fire(wa.document.querySelector('.edit-title'), 'input');
+  items(wb)[0].querySelector('.task-checkbox').click(); // change other task in B
+  await tick();
+  check('T53b', 'ИСПР.2+4: изменение другой задачи во вкладке B не стирает черновик во вкладке A',
+    wa.document.querySelector('.edit-title') && wa.document.querySelector('.edit-title').value === 'черновик A' && wa.eval('tasks')[0].status === 'done');
+  const editedId = wa.eval('editingId');
+  wb.__confirmAnswer = true;
+  items(wb).find(i => i.querySelector('.task-title').textContent === 'Из вкладки A').querySelector('.task-delete').click();
+  await tick();
+  check('T53c', 'ИСПР.2: задача удалена в B, пока её редактируют в A → режим закрыт, сообщение',
+    wa.eval('editingId') === null && !wa.document.getElementById('notice').hidden && wa.document.getElementById('notice').classList.contains('notice-info') && items(wa).length === 1 && !wa.eval('findTask')(editedId));
+  check('T53d', 'Нет JS-ошибок в обеих вкладках', wa.__errors.length === 0 && wb.__errors.length === 0, wa.__errors.concat(wb.__errors).join('|'));
+  fa.remove(); fb.remove();
+
+  // Unique ids
+  localStorage.clear();
+  f = await makeFrame(); w = f.contentWindow;
+  for (let i = 0; i < 200; i++) w.addTask('T' + i, 'low', '');
+  const ids = new Set(w.eval('tasks').map(x => x.id));
+  check('T54', '200 задач подряд — все id уникальны', ids.size === 200);
+  check('T55', 'Нет JS-ошибок за всё время работы', w.__errors.length === 0);
+  f.remove();
+
+  {
+    const gf = await makeFrame({});
+    const gw = gf.contentWindow;
+    const disp = id => gw.getComputedStyle(gw.document.getElementById(id)).display;
+    check('T70', 'Гостевой режим: поле «Период», блок периодов, кнопки Google и переноса не видны',
+      ['task-period-field', 'periods-section', 'auth-google', 'auth-import'].every(id => disp(id) === 'none'),
+      ['task-period-field', 'periods-section', 'auth-google', 'auth-import'].map(id => id + ':' + disp(id)).join(', '));
+    gf.remove();
+  }
+  {
+    // T71: кнопки и поля оформляет Pico CSS, а цвет кнопки берётся из токена --brand
+    const pf = await makeFrame({});
+    const pw = pf.contentWindow, pd = pw.document;
+    const btn = pd.querySelector('#task-form button[type=submit]');
+    const sel = pd.getElementById('task-priority') || pd.querySelector('#task-form select');
+    btn.style.transition = 'none';   // у кнопок Pico плавная смена цвета — читаем итоговый цвет сразу
+    const bg = () => pw.getComputedStyle(btn).backgroundColor;
+    const before = bg();
+    const radius = pw.getComputedStyle(btn).borderTopLeftRadius;
+    const chevron = pw.getComputedStyle(sel).backgroundImage;
+    const pico = Array.from(pd.styleSheets).some(s => /pico\.min\.css$/.test(s.href || '') && s.cssRules.length > 100);
+    pd.documentElement.style.setProperty('--brand', '#ff0000');
+    const red = bg();
+    pd.documentElement.style.removeProperty('--brand');
+    check('T71', 'Pico CSS подключён; кнопка «Добавить» берёт цвет из --brand (смена токена перекрашивает кнопку), скругление из --radius',
+      pico && before === 'rgb(37, 99, 235)' && red === 'rgb(255, 0, 0)' && radius === '8px' && /url\(/.test(chevron),
+      JSON.stringify({ pico: pico, before: before, red: red, radius: radius, chevron: chevron.slice(0, 30) }));
+    pf.remove();
+  }
+  // Responsive
+  localStorage.clear();
+  localStorage.setItem(KEY, JSON.stringify([
+    { id: '1', title: 'Очень длинное название задачи для проверки переноса текста ОченьДлинноеСловоБезПробеловКотороеНеДолжноЛоматьВерстку', priority: 'high', deadline: today(-2), status: 'todo' },
+    { id: '2', title: 'Подготовить отчёт', priority: 'medium', deadline: today(2), status: 'in_progress' },
+    { id: '3', title: 'Готовая задача', priority: 'low', deadline: '', status: 'done' }
+  ]));
+  const resp = [];
+  for (const width of [320, 375, 414, 480, 540, 600, 768, 1024]) {
+    const rf = await makeFrame({ width: width, height: 1200 });
+    const rd = rf.contentWindow.document;
+    const de = rd.documentElement;
+    const over = de.scrollWidth > de.clientWidth;
+    const bad = [];
+    rd.querySelectorAll('.task-item, .toolbar, .stats, .task-form').forEach(function (el) {
+      const p = el.getBoundingClientRect();
+      el.querySelectorAll('*').forEach(function (c) {
+        const b = c.getBoundingClientRect();
+        if (b.width && (b.right > p.right + 1 || b.left < p.left - 1)) bad.push(el.className + ' > ' + (c.className || c.tagName) + ' (' + Math.round(b.right - p.right) + 'px)');
+      });
+    });
+    const t0 = rd.querySelector('.task-item .task-title').getBoundingClientRect();
+    resp.push({ width: width, horizontalScroll: over, overflowingChildren: Array.from(new Set(bad)).slice(0, 6), firstTitleWidth: Math.round(t0.width) });
+  }
+  localStorage.clear();
+  document.getElementById('out').textContent = JSON.stringify({ results: results, responsive: resp }, null, 1);
+}
+run().catch(function (e) { document.getElementById('out').textContent = 'HARNESS ERROR: ' + e.stack + '\n' + JSON.stringify(results); });
+</script>
+</body></html>

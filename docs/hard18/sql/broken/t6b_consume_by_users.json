@@ -1,0 +1,15 @@
+{
+  "test": 6,
+  "file": "004",
+  "title": "Контрольная ошибка: EXECUTE consume_whatsapp_code не отозван у authenticated",
+  "breaks_rule": "Обработку сообщения может вызвать только сервер",
+  "expected_failures": [
+    "T6.5"
+  ],
+  "replace": [
+    {
+      "from": "revoke execute on function public.consume_whatsapp_code(text, text, text) from public, anon, authenticated;",
+      "to": "revoke execute on function public.consume_whatsapp_code(text, text, text) from anon; -- КОНТРОЛЬНАЯ ОШИБКА"
+    }
+  ]
+}

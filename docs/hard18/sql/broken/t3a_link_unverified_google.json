@@ -1,0 +1,13 @@
+{
+  "test": 3,
+  "file": "003",
+  "title": "Контрольная ошибка: аккаунт Google привязывается без подтверждения почты",
+  "breaks_rule": "Неподтверждённый способ входа не привязывается к существующему пользователю",
+  "expected_failures": ["T3.2"],
+  "replace": [
+    {
+      "from": "     and i.provider = 'google'\n     and (i.identity_data ->> 'email_verified')::boolean is true",
+      "to": "     and i.provider = 'google'"
+    }
+  ]
+}

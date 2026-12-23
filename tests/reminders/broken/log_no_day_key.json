@@ -1,0 +1,16 @@
+{
+  "title": "Нет ключа (user_id, sent_on): второй запуск в тот же день отправляет второе письмо",
+  "expected_failures": ["L2", "L4", "L7"],
+  "replace": [
+    {
+      "file": "log",
+      "from": "  updated_at timestamptz not null default now(),\n\n  constraint reminder_log_one_per_day primary key (user_id, sent_on)\n);",
+      "to": "  updated_at timestamptz not null default now()\n);"
+    },
+    {
+      "file": "log",
+      "from": "\n  on conflict (user_id, sent_on) do update\n     set status = 'sending', task_count = excluded.task_count, error = null\n   where l.status = 'failed';",
+      "to": ";"
+    }
+  ]
+}

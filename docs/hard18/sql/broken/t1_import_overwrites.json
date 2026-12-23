@@ -1,0 +1,12 @@
+{
+  "test": 1,
+  "title": "Контрольная ошибка: импорт перезаписывает уже заполненные поля",
+  "breaks_rule": "Существующие значения задачи не должны меняться при повторном импорте",
+  "expected_failures": ["T1.3", "T1.4"],
+  "replace": [
+    {
+      "from": "      if v_existing_deadline is null and v_deadline is not null then\n        update public.tasks t\n           set deadline = v_deadline\n         where t.user_id = v_user_id and t.local_id = v_local_id\n           and t.deadline is null;",
+      "to": "      if true then\n        update public.tasks t\n           set title = v_title, priority = v_priority, deadline = v_deadline, status = v_status\n         where t.user_id = v_user_id and t.local_id = v_local_id;"
+    }
+  ]
+}

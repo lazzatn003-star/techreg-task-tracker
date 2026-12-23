@@ -1,0 +1,13 @@
+{
+  "title": "серверу разрешено менять настройки пользователя",
+  "expected_failures": [
+    "R3"
+  ],
+  "replace": [
+    {
+      "file": "settings",
+      "from": "grant select on table public.reminder_settings to service_role;",
+      "to": "grant select, update on table public.reminder_settings to service_role;"
+    }
+  ]
+}

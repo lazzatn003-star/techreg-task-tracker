@@ -1,0 +1,15 @@
+{
+  "test": 5,
+  "file": "004",
+  "title": "Контрольная ошибка: нет ограничения попыток подбора",
+  "breaks_rule": "Не больше 5 неверных кодов с номера",
+  "expected_failures": [
+    "T5.10"
+  ],
+  "replace": [
+    {
+      "from": "    elsif v_row.attempts >= 5 then\n      v_result := jsonb_build_object('status', 'too_many_attempts');\n",
+      "to": "    -- КОНТРОЛЬНАЯ ОШИБКА: ограничение попыток удалено\n"
+    }
+  ]
+}

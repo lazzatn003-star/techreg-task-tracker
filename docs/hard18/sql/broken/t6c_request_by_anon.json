@@ -1,0 +1,15 @@
+{
+  "test": 6,
+  "file": "004",
+  "title": "Контрольная ошибка: EXECUTE request_whatsapp_code не отозван у anon",
+  "breaks_rule": "Без входа код не запрашивается",
+  "expected_failures": [
+    "T6.5"
+  ],
+  "replace": [
+    {
+      "from": "revoke execute on function public.request_whatsapp_code(text) from public, anon;",
+      "to": "revoke execute on function public.request_whatsapp_code(text) from authenticated; -- КОНТРОЛЬНАЯ ОШИБКА (отозвано не у тех)"
+    }
+  ]
+}

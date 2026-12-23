@@ -1,0 +1,13 @@
+{
+  "test": 3,
+  "file": "003",
+  "title": "Контрольная ошибка: телефон привязывается сразу при запросе кода, до подтверждения",
+  "breaks_rule": "Неподтверждённый способ входа не привязывается к существующему пользователю",
+  "expected_failures": ["T3.4"],
+  "replace": [
+    {
+      "from": "  -- (способ входа НЕ привязывается до подтверждения кода)",
+      "to": "  insert into public.user_identities (user_id, provider, identifier, verified_at)\n  values (v_user_id, p_channel, v_target, now())\n  on conflict (provider, identifier) do nothing;"
+    }
+  ]
+}

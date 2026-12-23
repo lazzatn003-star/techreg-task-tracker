@@ -1,0 +1,62 @@
+# --- Резервная копия этапа 2 (хранится локально, в репозиторий не попадает) ---
+backup-stage2/
+
+# --- Секреты и ключи ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+id_ed25519*
+secrets.*
+secret.*
+credentials*.json
+*.secret
+config.local.*
+
+# --- Временные файлы ---
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+*.log
+logs/
+tmp/
+temp/
+.cache/
+
+# --- Системные файлы ОС ---
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# --- Редакторы и IDE ---
+.vscode/
+.idea/
+*.sublime-workspace
+
+# --- Зависимости и сборка (на будущее) ---
+node_modules/
+dist/
+build/
+
+# HARD 18: загружаемые файлы PGlite (fetch_pglite.py), не коммитятся
+docs/hard18/vendor/
+
+# Регрессионные тесты: загружаемый supabase-js (fetch_supabase_js.py), не коммитится
+tests/regression/vendor/
+
+# Тесты статусов: загружаемый PostgreSQL (tests/status/fetch_postgres.py), не коммитится
+tests/status/vendor/
+
+# Результаты прогонов тестов
+tests/**/results/
+docs/hard18/results/
