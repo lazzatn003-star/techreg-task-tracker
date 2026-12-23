@@ -213,6 +213,11 @@
           <option value="medium">Средний</option>
           <option value="high">Высокий</option>
         </select>
+        <!-- Сортировка по сроку: за флагом (api/flags.js) — в превью видна, в продакшне скрыта -->
+        <select id="sort-order" aria-label="Порядок задач" hidden>
+          <option value="added">Как добавлены</option>
+          <option value="deadline">Сначала ближайший срок</option>
+        </select>
         <button type="button" id="filter-reset" class="btn-secondary">Сбросить</button>
       </div>
 

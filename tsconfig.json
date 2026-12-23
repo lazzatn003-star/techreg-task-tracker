@@ -8,5 +8,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": []
   },
-  "files": ["types/globals.d.ts", "config.js", "cloud.js", "reminders.js", "app.js", "api/health.js"]
+  "files": ["types/globals.d.ts", "config.js", "cloud.js", "reminders.js", "app.js", "api/health.js", "api/flags.js"]
 }

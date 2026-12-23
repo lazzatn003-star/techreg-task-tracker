@@ -1,0 +1,9 @@
+# На сайт попадают только файлы приложения: без тестов, миграций и документов
+/*
+!/index.html
+!/style.css
+!/config.js
+!/cloud.js
+!/reminders.js
+!/app.js
+!/api
