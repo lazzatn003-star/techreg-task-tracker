@@ -17,6 +17,7 @@
 
   // Настройки по умолчанию — всё включено. Имена как в таблице reminder_settings.
   // in_app и email на расчёт окна не влияют: их проверяют блок и рассылка.
+  /** @type {Record<string, boolean>} */
   const DEFAULT_SETTINGS = Object.freeze({
     in_app: true,
     email: true,
@@ -26,10 +27,12 @@
     overdue: true
   });
 
+  /** @type {Record<string, number>} */
+
   const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 };
 
   // '2026-11-27' — настоящая календарная дата? ('2026-02-30' — нет)
-  function isDate(value) {
+  function isDate(/** @type {unknown} */ value) {
     if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
       return false;
     }
@@ -37,18 +40,18 @@
   }
 
   // Дата плюс число дней. Считается в UTC, чтобы пояс и перевод часов не влияли.
-  function addDays(date, days) {
+  function addDays(/** @type {string} */ date, /** @type {number} */ days) {
     const parts = date.split('-').map(Number);
     const shifted = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
     return shifted.toISOString().slice(0, 10);
   }
 
-  function priorityRank(priority) {
+  function priorityRank(/** @type {string} */ priority) {
     return priority in PRIORITY_ORDER ? PRIORITY_ORDER[priority] : PRIORITY_ORDER.medium;
   }
 
   // Сначала ранний срок (у просроченных это самый старый), затем высокий приоритет.
-  function byDeadlineThenPriority(a, b) {
+  function byDeadlineThenPriority(/** @type {Task} */ a, /** @type {Task} */ b) {
     if (a.deadline !== b.deadline) {
       return a.deadline < b.deadline ? -1 : 1;
     }
@@ -56,7 +59,7 @@
   }
 
   // Нет настройки или она не задана — берётся значение по умолчанию (включено).
-  function isEnabled(settings, key) {
+  function isEnabled(/** @type {ReminderSettings} */ settings, /** @type {string} */ key) {
     const value = settings ? settings[key] : undefined;
     return typeof value === 'boolean' ? value : DEFAULT_SETTINGS[key];
   }
@@ -65,15 +68,16 @@
   // settings — { d3, d1, d0, overdue }, можно не передавать
   // today    — 'ГГГГ-ММ-ДД'
   // Возвращает { overdue: [], today: [], soon: [] } — те же объекты задач, список не меняется.
-  function getReminderGroups(tasks, settings, today) {
+  function getReminderGroups(/** @type {Task[]} */ tasks, /** @type {ReminderSettings} */ settings, /** @type {string} */ today) {
     if (!isDate(today)) {
       throw new Error('getReminderGroups: сегодняшняя дата должна быть в формате ГГГГ-ММ-ДД');
     }
     const tomorrow = addDays(today, 1);
     const inThreeDays = addDays(today, 3);
-    const groups = /** @type {{ overdue: any[], today: any[], soon: any[] }} */ ({ overdue: [], today: [], soon: [] });
+    /** @type {{ overdue: any[], today: any[], soon: any[] }} */
+    const groups = { overdue: [], today: [], soon: [] };
 
-    tasks.forEach(function (task) {
+    tasks.forEach(function (/** @type {Task} */ task) {
       if (task.status === 'done' || !isDate(task.deadline)) {
         return;
       }
@@ -98,14 +102,14 @@
     'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 
   // '2026-11-28' → '28 ноября'; год добавляется, если он не такой, как сегодня.
-  function formatDay(date, today) {
+  function formatDay(/** @type {string} */ date, /** @type {string} */ today) {
     const parts = date.split('-').map(Number);
     const text = parts[2] + ' ' + MONTHS[parts[1] - 1];
     return date.slice(0, 4) === today.slice(0, 4) ? text : text + ' ' + parts[0] + ' года';
   }
 
   // 1 день, 2 дня, 5 дней, 11 дней, 21 день
-  function daysWord(count) {
+  function daysWord(/** @type {number} */ count) {
     const hundred = count % 100;
     const ten = count % 10;
     if (hundred > 10 && hundred < 20) return 'дней';
@@ -115,7 +119,7 @@
 
   // Подпись задачи в блоке «Сроки рядом» (тексты — из макета).
   // deadline и today — 'ГГГГ-ММ-ДД'.
-  function describeDeadline(deadline, today) {
+  function describeDeadline(/** @type {string} */ deadline, /** @type {string} */ today) {
     const days = Math.round((Date.parse(deadline) - Date.parse(today)) / 86400000);
     if (days < 0) {
       return 'Просрочено на ' + (-days) + ' ' + daysWord(-days) + ' · срок ' + formatDay(deadline, today);
@@ -128,7 +132,7 @@
   // Разбирает сохранённые настройки гостя (строка JSON или null, если их нет).
   // Недостающие поля получают значение по умолчанию.
   // damaged = true, если строку или часть полей прочитать не удалось.
-  function parseSettings(raw) {
+  function parseSettings(/** @type {string} */ raw) {
     const settings = Object.assign({}, DEFAULT_SETTINGS);
     if (raw === null || raw === undefined) {
       return { settings: settings, damaged: false };
@@ -157,7 +161,7 @@
   // Что не так в настройках перед сохранением ('' — всё верно). Если хотя бы один
   // вид напоминаний включён, нужен хотя бы один срок. emailAvailable — доступны
   // ли письма (гостю нет).
-  function getSettingsError(settings, emailAvailable) {
+  function getSettingsError(/** @type {ReminderSettings} */ settings, /** @type {boolean} */ emailAvailable) {
     const anyChannel = isEnabled(settings, 'in_app') ||
       (emailAvailable && isEnabled(settings, 'email'));
     const anyTerm = ['d3', 'd1', 'd0', 'overdue'].some(function (key) {

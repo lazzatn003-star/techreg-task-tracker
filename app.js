@@ -23,6 +23,7 @@ const SETTINGS_KEY = 'techreg-reminder-settings';
 const SETTINGS_BACKUP_PREFIX = 'techreg-reminder-settings-backup-';
 
 // Флажки формы настроек: поле настроек → id флажка
+/** @type {Record<string, string>} */
 const SETTINGS_FIELDS = {
   in_app: 'set-in-app',
   email: 'set-email',
@@ -33,6 +34,7 @@ const SETTINGS_FIELDS = {
 };
 
 // Русские названия приоритетов
+/** @type {Record<string, string>} */
 const PRIORITY_LABELS = {
   low: 'Низкий',
   medium: 'Средний',
@@ -40,6 +42,7 @@ const PRIORITY_LABELS = {
 };
 
 // Русские названия статусов
+/** @type {Record<string, string>} */
 const STATUS_LABELS = {
   todo: 'К выполнению',
   in_progress: 'В работе',
@@ -73,6 +76,7 @@ const dueGuestHint = document.getElementById('due-guest');
 const dueLoginButton = document.getElementById('due-login');
 const dueBody = document.getElementById('due-body');
 const toast = document.getElementById('toast');
+/** @type {any} */
 let toastTimer = null;
 const DUE_GONE_TEXT = 'Задача уже изменена или удалена.';
 const dueSettingsButton = document.getElementById('due-settings');
@@ -154,20 +158,25 @@ const taskPeriodSelect = document.getElementById('task-period');
 // Пример одной задачи:
 // { id: '...', title: 'Подготовить отчёт', priority: 'high',
 //   deadline: '2026-11-20', status: 'todo' }
+/** @type {Task[]} */
 let tasks = [];
 
 // Номер задачи, которая сейчас редактируется (null — никакая)
+/** @type {any} */
 let editingId = null;
 
 // Черновик редактирования: несохранённые значения полей формы.
 // Хранится отдельно, чтобы перерисовка списка (поиск, фильтры,
 // действия с другими задачами) не стирала введённое.
+/** @type {any} */
 let editDraft = null;
 
 // Значения задачи, от которых отсчитываются правки открытой формы
+/** @type {any} */
 let editBase = null;
 
 // Вид текущего сообщения: 'save-error', 'data', 'info' (null — нет сообщения)
+/** @type {string | null} */
 let noticeKind = null;
 
 // true — сохранение запрещено, чтобы не затереть повреждённые данные,
@@ -184,6 +193,7 @@ let mode = 'loading';
 let cloudAvailable = false;
 
 // Вошедший пользователь (режим 'cloud') или null
+/** @type {any} */
 let currentUser = null;
 
 // Состояние списка в режиме 'cloud': 'loading' | 'ready' | 'error'
@@ -194,6 +204,7 @@ let listState = 'ready';
 let cloudGeneration = 0;
 
 // Номер загрузки списка, которая сейчас идёт (null — не идёт)
+/** @type {number | null} */
 let reloadInFlight = null;
 let lastCloudLoadAt = 0;
 
@@ -218,11 +229,13 @@ let authCheckSlow = false;
 let hadStoredSessionAtStart = false;
 
 // Рабочие периоды пользователя (режим «Аккаунт»)
+/** @type {DbRow[]} */
 let periods = [];
 let periodsReady = false;
 // Роль админа (сервер: is_admin). Блок «Админ: все задачи» — только для админа;
 // данные отдаёт функция admin_list_tasks, которая обычному пользователю отказывает.
 let isAdmin = false;
+/** @type {DbRow[]} */
 let adminTasks = [];
 let adminState = 'idle'; // idle | loading | ready | error
 let adminError = '';
@@ -230,16 +243,20 @@ let periodBusy = false;
 let importBusy = false;
 
 // Привязка телефона: номер, на который отправлен код (null — код не запрашивался)
+/** @type {any} */
 let phonePending = null;
 let phoneBusy = false;
 
 // Привязка через WhatsApp: выданный код { code, phone, expiresAt } (только в памяти),
 // подтверждённая привязка с сервера { phone, verifiedAt }
+/** @type {any} */
 let waPending = null;
+/** @type {any} */
 let waLink = null;
 let waBusy = false;
 
 // Вход по телефону: номер, на который отправлен код входа (только в памяти)
+/** @type {any} */
 let loginPhonePending = null;
 let loginBusy = false;
 
@@ -260,6 +277,7 @@ let settingsSaving = false;
 let protectStoredSettings = false;
 
 // Открытый вид: 'tasks' | 'reminders' (null — ещё не показан)
+/** @type {string | null} */
 let shownView = null;
 
 // Текущие условия поиска и фильтров (не сохраняются)
@@ -272,7 +290,7 @@ const filters = {
 // ----- 3. Вспомогательные функции -----
 
 // Превращает дату '2026-11-20' в '20.11.2026'
-function formatDeadline(deadline) {
+function formatDeadline(/** @type {string} */ deadline) {
   if (!deadline) {
     return 'без срока';
   }
@@ -293,17 +311,17 @@ function getToday() {
 
 // Просрочена ли задача: срок прошёл, а задача не готова.
 // Срок «сегодня» ещё не считается просрочкой.
-function isOverdue(task) {
+function isOverdue(/** @type {Task} */ task) {
   return task.deadline !== '' && task.status !== 'done' && task.deadline < getToday();
 }
 
 // Готовит текст к поиску: нижний регистр, «ё» = «е»
-function normalizeText(text) {
+function normalizeText(/** @type {string} */ text) {
   return text.toLowerCase().replace(/ё/g, 'е');
 }
 
 // Создаёт выпадающий список из объекта с названиями
-function createSelect(labels, selectedValue, className, ariaLabel) {
+function createSelect(/** @type {Record<string, string>} */ labels, /** @type {string} */ selectedValue, /** @type {string} */ className, /** @type {string} */ ariaLabel) {
   const select = document.createElement('select');
   select.className = className;
   select.setAttribute('aria-label', ariaLabel);
@@ -318,19 +336,19 @@ function createSelect(labels, selectedValue, className, ariaLabel) {
 }
 
 // Создаёт маленькую цветную метку
-function createBadge(text, className) {
+function createBadge(/** @type {string} */ text, /** @type {string} */ className) {
   const badge = document.createElement('span');
   badge.className = 'badge ' + className;
   badge.textContent = text;
   return badge;
 }
 
-function findTask(id) {
+function findTask(/** @type {string} */ id) {
   return tasks.find(function (t) { return t.id === id; });
 }
 
 // Показывает сообщение над статистикой
-function showNotice(text, kind) {
+function showNotice(/** @type {string} */ text, /** @type {string} */ kind) {
   noticeText.textContent = text;
   notice.className = 'notice notice-' + kind;
   notice.hidden = false;
@@ -348,7 +366,7 @@ function hideNotice() {
 
 // Запрос к серверу не удался. Если задачи уже нет на сервере —
 // убираем её из списка; иначе данные на экране остаются прежними.
-function handleCloudWriteError(error, id, prefix) {
+function handleCloudWriteError(/** @type {any} */ error, /** @type {string} */ id, /** @type {string} */ prefix) {
   if (error.kind === 'not_found') {
     tasks = tasks.filter(function (t) { return t.id !== id; });
     if (editingId === id) {
@@ -369,7 +387,7 @@ function clearCloudError() {
 }
 
 // ----- 4. Добавление задачи -----
-function addTask(title, priority, deadline) {
+function addTask(/** @type {string} */ title, /** @type {string} */ priority, /** @type {string} */ deadline) {
   const cleanTitle = title.trim();
 
   // Не принимаем пустое название (или название только из пробелов)
@@ -411,6 +429,7 @@ function addTask(title, priority, deadline) {
 // задачи придумывается до отправки. Пока сервер не подтвердил сохранение и поля
 // формы не менялись, повторное «Добавить» отправляет тот же номер, и вторую
 // запись отклоняет первичный ключ tasks. После перезагрузки страницы номер новый.
+/** @type {{ signature: string, id: string } | null} */
 let newTaskAttempt = null; // { signature, id }
 
 function newTaskId() {
@@ -426,12 +445,13 @@ function newTaskId() {
 
 // Создание в режиме «Аккаунт»: задача появляется в списке только
 // после того, как сервер её сохранил. Возвращает Promise<boolean>.
-function addTaskCloud(cleanTitle, priority, deadline) {
+function addTaskCloud(/** @type {string} */ cleanTitle, /** @type {string} */ priority, /** @type {string} */ deadline) {
   if (listState !== 'ready') {
     showNotice('Задачи ещё не загружены из облака. Подождите или обновите страницу.', 'save-error');
     return Promise.resolve(false);
   }
   const generation = cloudGeneration;
+  /** @type {Record<string, any>} */
   const fields = {
     title: cleanTitle,
     priority: PRIORITY_LABELS[priority] ? priority : 'medium',
@@ -446,7 +466,7 @@ function addTaskCloud(cleanTitle, priority, deadline) {
     newTaskAttempt = { signature: signature, id: newTaskId() };
   }
   const attempt = newTaskAttempt;
-  return TechRegCloud.createTask(Object.assign({ id: attempt.id }, fields)).then(function (result) {
+  return TechRegCloud.createTask(Object.assign({ id: attempt.id }, fields)).then(function (/** @type {any} */ result) {
     // Сохранено или номер занят чужой записью — следующий раз новый номер
     if (newTaskAttempt === attempt && (!result.error || result.error.kind === 'conflict')) {
       newTaskAttempt = null;
@@ -490,8 +510,8 @@ function getVisibleTasks() {
 }
 
 // Ближайший срок сверху, задачи без срока — в конце; сам список tasks не меняется
-function sortByDeadline(list) {
-  return list.slice().sort(function (a, b) {
+function sortByDeadline(/** @type {any} */ list) {
+  return list.slice().sort(function (/** @type {Task} */ a, /** @type {Task} */ b) {
     if (a.deadline === b.deadline) return 0;
     if (!a.deadline) return 1;
     if (!b.deadline) return -1;
@@ -585,6 +605,12 @@ function renderDue() {
   });
 }
 
+/**
+ * @param {string} tag
+ * @param {string} className
+ * @param {string} [text]
+ * @returns {any}
+ */
 function createDueElement(tag, className, text) {
   const element = document.createElement(tag);
   element.className = className;
@@ -594,14 +620,14 @@ function createDueElement(tag, className, text) {
   return element;
 }
 
-function createDueButton(text, onClick) {
+function createDueButton(/** @type {string} */ text, /** @type {any} */ onClick) {
   const button = createDueElement('button', 'btn-secondary', text);
   button.type = 'button';
   button.addEventListener('click', onClick);
   return button;
 }
 
-function createDueEmpty(title, text) {
+function createDueEmpty(/** @type {string} */ title, /** @type {string} */ text) {
   const box = createDueElement('div', 'due-empty');
   box.appendChild(createDueElement('strong', '', title));
   box.appendChild(createDueElement('p', 'due-note', text));
@@ -646,12 +672,12 @@ function retryDue() {
   reloadCloudTasks();
 }
 
-function createDueGroup(key, title, chipText, list, today) {
+function createDueGroup(/** @type {string} */ key, /** @type {string} */ title, /** @type {string} */ chipText, /** @type {any[]} */ list, /** @type {string} */ today) {
   const section = createDueElement('div', 'due-group due-' + key);
   const heading = createDueElement('h3', 'due-title', title);
   heading.appendChild(createDueElement('span', 'due-count', String(list.length)));
   const rows = createDueElement('ul', 'due-list');
-  list.forEach(function (task) {
+  list.forEach(function (/** @type {Task} */ task) {
     const row = createDueElement('li', 'due-item priority-' + task.priority);
     const info = createDueElement('div', 'due-info');
     info.appendChild(createDueElement('span', 'due-name', task.title));
@@ -669,13 +695,13 @@ function createDueGroup(key, title, chipText, list, today) {
   return section;
 }
 
-function createDueDoneButton(task) {
+function createDueDoneButton(/** @type {Task} */ task) {
   const button = createDueElement('button', 'btn-secondary due-done', 'Готово');
   button.type = 'button';
   button.setAttribute('aria-label', 'Готово: «' + task.title + '»');
   // Пока сервер не ответил, повторное нажатие недоступно
   button.disabled = pendingIds.has(task.id);
-  button.addEventListener('click', function (event) {
+  button.addEventListener('click', function (/** @type {any} */ event) {
     // Второй щелчок двойного нажатия не принимаем: после первого на это место
     // поднимается следующая задача, и она закрылась бы случайно
     if (event.detail > 1) {
@@ -688,7 +714,7 @@ function createDueDoneButton(task) {
 
 // «Готово» в блоке: статус меняется тем же способом, что и в списке
 // (setStatus: localStorage у гостя, сервер в аккаунте)
-function markDueDone(id) {
+function markDueDone(/** @type {string} */ id) {
   const task = findTask(id);
   if (!task) {
     showNotice(DUE_GONE_TEXT, 'info');
@@ -698,7 +724,7 @@ function markDueDone(id) {
   const title = task.title;
   const generation = cloudGeneration;
 
-  function finish(saved) {
+  function finish(/** @type {boolean} */ saved) {
     if (generation !== cloudGeneration) {
       return; // за это время сменился пользователь
     }
@@ -733,7 +759,7 @@ function markDueDone(id) {
 }
 
 // Короткое всплывающее сообщение об успехе
-function showToast(text) {
+function showToast(/** @type {string} */ text) {
   clearTimeout(toastTimer);
   toast.textContent = text;
   toast.hidden = false;
@@ -747,7 +773,7 @@ function hideToast() {
 }
 
 // Прокручивает страницу к полю и ставит в него курсор
-function focusField(field) {
+function focusField(/** @type {HTMLInputElement} */ field) {
   field.scrollIntoView({ block: 'center' });
   field.focus();
 }
@@ -790,7 +816,7 @@ function loadGuestSettings() {
 }
 
 // Записывает настройки гостя. Возвращает true, если получилось.
-function writeGuestSettings(settings) {
+function writeGuestSettings(/** @type {ReminderSettings} */ settings) {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     return true;
@@ -841,7 +867,7 @@ function createSettingsUnavailable() {
   box.appendChild(denied
     ? createDueButton('Войти', function () {
       // Сервер не принимает нынешний вход: выходим и открываем форму входа
-      logOut().then(function (signedOut) {
+      logOut().then(function (/** @type {boolean} */ signedOut) {
         if (signedOut) {
           focusField(authEmailInput);
         }
@@ -862,7 +888,7 @@ function loadAccountSettings() {
   renderDue();
   renderSettings();
 
-  TechRegCloud.getReminderSettings(currentUser.id).then(function (result) {
+  TechRegCloud.getReminderSettings(currentUser.id).then(function (/** @type {any} */ result) {
     if (generation !== cloudGeneration) {
       return;
     }
@@ -883,7 +909,7 @@ function loadAccountSettings() {
 }
 
 // Пока настройки отправляются, менять и отправлять их повторно нельзя
-function setSettingsBusy(busy) {
+function setSettingsBusy(/** @type {boolean} */ busy) {
   settingsSaving = busy;
   settingsSaveButton.disabled = busy;
   Object.keys(SETTINGS_FIELDS).forEach(function (key) {
@@ -892,12 +918,12 @@ function setSettingsBusy(busy) {
 }
 
 // Сохранение в аккаунт: настройки действуют только после ответа сервера
-function saveAccountSettings(values) {
+function saveAccountSettings(/** @type {Record<string, any>} */ values) {
   const generation = cloudGeneration;
   setSettingsBusy(true);
   showSettingsMessage('info', 'Сохраняем…');
 
-  TechRegCloud.saveReminderSettings(currentUser.id, values, reminderSettings).then(function (result) {
+  TechRegCloud.saveReminderSettings(currentUser.id, values, reminderSettings).then(function (/** @type {any} */ result) {
     if (generation !== cloudGeneration) {
       return;
     }
@@ -930,7 +956,7 @@ function showSettingsSaved() {
   showSettingsMessage('ok', 'Настройки сохранены.', 'К задачам', function () { goToView('tasks'); });
 }
 
-function showSettingsFailure(reason) {
+function showSettingsFailure(/** @type {string} */ reason) {
   showSettingsMessage('error', 'Не удалось сохранить настройки. Они остались прежними. ' + reason,
     'Повторить', function () { settingsForm.requestSubmit(); });
 }
@@ -948,6 +974,12 @@ function fillSettingsForm() {
 }
 
 // Сообщение под формой: kind — 'warn' | 'ok' | 'error'; без аргументов — убрать
+/**
+ * @param {string} [kind]
+ * @param {string} [text]
+ * @param {string} [buttonText]
+ * @param {() => void} [onClick]
+ */
 function showSettingsMessage(kind, text, buttonText, onClick) {
   settingsMessage.textContent = '';
   if (!kind) {
@@ -966,6 +998,7 @@ function saveSettings() {
   if (!reminderSettings || settingsSaving || (mode !== 'guest' && !account)) {
     return;
   }
+  /** @type {Record<string, any>} */
   const values = {};
   Object.keys(SETTINGS_FIELDS).forEach(function (key) {
     values[key] = document.getElementById(SETTINGS_FIELDS[key]).checked;
@@ -989,7 +1022,7 @@ function saveSettings() {
 }
 
 // ----- 6в. Виды: #tasks и #reminders -----
-function goToView(view) {
+function goToView(/** @type {string} */ view) {
   location.hash = view;
   renderView();
 }
@@ -1064,10 +1097,10 @@ function renderTasks() {
 
   // Выполненные — отдельной группой внизу, чтобы не путались с остальными.
   // Внутри группы порядок прежний
-  const doneTasks = visibleTasks.filter(function (t) { return t.status === 'done'; });
-  const openTasks = visibleTasks.filter(function (t) { return t.status !== 'done'; });
+  const doneTasks = visibleTasks.filter(function (/** @type {Task} */ t) { return t.status === 'done'; });
+  const openTasks = visibleTasks.filter(function (/** @type {Task} */ t) { return t.status !== 'done'; });
 
-  function appendTask(task) {
+  function appendTask(/** @type {Task} */ task) {
     const item = task.id === editingId ? createEditItem(task) : createTaskItem(task);
     taskList.appendChild(item);
   }
@@ -1090,7 +1123,7 @@ function renderTasks() {
 }
 
 // Обычная карточка задачи
-function createTaskItem(task) {
+function createTaskItem(/** @type {Task} */ task) {
   const item = document.createElement('li');
   item.className = 'task-item priority-' + task.priority;
   if (task.status === 'done') {
@@ -1190,9 +1223,10 @@ function createTaskItem(task) {
 }
 
 // Карточка в режиме редактирования (маленькая форма)
-function createEditItem(task) {
+function createEditItem(/** @type {Task} */ task) {
   // Поля заполняются из черновика, если он есть (несохранённые правки)
   syncDraft(task);
+  /** @type {Record<string, any>} */
   const values = editDraft || task;
 
   const item = document.createElement('li');
@@ -1281,6 +1315,7 @@ function createEditItem(task) {
     if (pendingIds.has(task.id)) {
       return;
     }
+    /** @type {Record<string, any>} */
     const changes = {
       title: titleInput.value,
       priority: prioritySelect.value,
@@ -1307,7 +1342,7 @@ function createEditItem(task) {
 // ----- 8. Статусы -----
 
 // Галочка: «Готово» <-> «К выполнению»
-function toggleTask(id) {
+function toggleTask(/** @type {string} */ id) {
   const task = findTask(id);
   if (!task) {
     return;
@@ -1326,7 +1361,7 @@ function toggleTask(id) {
 
 // Выбор статуса из выпадающего списка и «Готово» в блоке «Сроки рядом».
 // Гость: true — сохранено. Аккаунт: Promise<boolean>.
-function setStatus(id, status) {
+function setStatus(/** @type {string} */ id, /** @type {string} */ status) {
   const task = findTask(id);
   if (!task || !STATUS_LABELS[status]) {
     return;
@@ -1346,7 +1381,7 @@ function setStatus(id, status) {
 // Смена статуса в режиме «Аккаунт». Перерисовка сразу возвращает
 // галочку и список в прежнее положение; новый статус появится
 // только после ответа сервера.
-function changeStatusCloud(id, status) {
+function changeStatusCloud(/** @type {string} */ id, /** @type {string} */ status) {
   if (pendingIds.has(id)) {
     renderTasks();
     return Promise.resolve(false);
@@ -1355,7 +1390,7 @@ function changeStatusCloud(id, status) {
   pendingIds.add(id);
   renderTasks();
 
-  return TechRegCloud.updateTask(id, { status: status }).then(function (result) {
+  return TechRegCloud.updateTask(id, { status: status }).then(function (/** @type {any} */ result) {
     if (generation !== cloudGeneration) {
       return false;
     }
@@ -1389,7 +1424,7 @@ function hasUnsavedChanges() {
     (editDraft.periodId || '') !== (task.periodId || '');
 }
 
-function startEdit(id) {
+function startEdit(/** @type {string} */ id) {
   const task = findTask(id);
   if (!task) {
     return;
@@ -1421,7 +1456,7 @@ function startEdit(id) {
 
 // Поля, которые в форме не меняли, показывают то, что в задаче сейчас:
 // задачу могли изменить в другой вкладке или на другом устройстве
-function syncDraft(task) {
+function syncDraft(/** @type {Task} */ task) {
   if (!editDraft || !editBase) {
     return;
   }
@@ -1439,7 +1474,7 @@ function cancelEdit() {
   renderTasks();
 }
 
-function updateTask(id, changes) {
+function updateTask(/** @type {string} */ id, /** @type {Record<string, any>} */ changes) {
   const task = findTask(id);
   if (!task) {
     return false;
@@ -1451,6 +1486,7 @@ function updateTask(id, changes) {
     return false;
   }
 
+  /** @type {Record<string, any>} */
   const fields = {
     title: cleanTitle,
     priority: PRIORITY_LABELS[changes.priority] ? changes.priority : task.priority,
@@ -1493,12 +1529,12 @@ function updateTask(id, changes) {
 
 // Редактирование в режиме «Аккаунт»: форма закрывается только после
 // успешного сохранения; при ошибке введённые данные остаются в форме.
-function updateTaskCloud(id, fields) {
+function updateTaskCloud(/** @type {string} */ id, /** @type {Record<string, any>} */ fields) {
   const generation = cloudGeneration;
   pendingIds.add(id);
   renderTasks();
 
-  return TechRegCloud.updateTask(id, fields).then(function (result) {
+  return TechRegCloud.updateTask(id, fields).then(function (/** @type {any} */ result) {
     if (generation !== cloudGeneration) {
       return false;
     }
@@ -1523,7 +1559,7 @@ function updateTaskCloud(id, fields) {
 }
 
 // ----- 10. Удаление (с подтверждением) -----
-function deleteTask(id) {
+function deleteTask(/** @type {string} */ id) {
   const task = findTask(id);
   if (!task) {
     return;
@@ -1552,12 +1588,12 @@ function deleteTask(id) {
 
 // Удаление в режиме «Аккаунт»: задача исчезает только после того,
 // как сервер подтвердил удаление.
-function deleteTaskCloud(id) {
+function deleteTaskCloud(/** @type {string} */ id) {
   const generation = cloudGeneration;
   pendingIds.add(id);
   renderTasks();
 
-  return TechRegCloud.deleteTask(id).then(function (result) {
+  return TechRegCloud.deleteTask(id).then(function (/** @type {any} */ result) {
     if (generation !== cloudGeneration) {
       return false;
     }
@@ -1618,6 +1654,10 @@ function readStoredTasks() {
 }
 
 // Сохраняет исходную строку под отдельным ключом. Возвращает ключ или null.
+/**
+ * @param {any} raw
+ * @param {string} [prefix]
+ */
 function backupRawData(raw, prefix) {
   const key = (prefix || BACKUP_KEY_PREFIX) + new Date().toISOString();
   try {
@@ -1631,7 +1671,7 @@ function backupRawData(raw, prefix) {
 
 // Разбирает строку из памяти браузера.
 // damaged = true, если строка повреждена или часть задач пришлось отбросить.
-function parseTasks(raw) {
+function parseTasks(/** @type {any} */ raw) {
   if (!raw) {
     return { tasks: [], damaged: false };
   }
@@ -1672,7 +1712,7 @@ function parseTasks(raw) {
 
 // Загружает задачи. Повреждённые данные не теряются: сначала
 // делается их резервная копия, и пользователь видит сообщение.
-function loadTasks(raw) {
+function loadTasks(/** @type {unknown} */ raw) {
   const result = parseTasks(raw);
   if (result.damaged) {
     const backupKey = backupRawData(raw);
@@ -1691,7 +1731,7 @@ function loadTasks(raw) {
 // ----- 12. Обработчики событий -----
 
 // Отправка формы новой задачи
-taskForm.addEventListener('submit', function (event) {
+taskForm.addEventListener('submit', function (/** @type {Event} */ event) {
   event.preventDefault(); // не перезагружать страницу
 
   if (taskSubmitButton.disabled) {
@@ -1717,7 +1757,7 @@ taskForm.addEventListener('submit', function (event) {
   } else if (added && typeof added.then === 'function') {
     // Режим «Аккаунт»: ждём ответа сервера, введённое не стираем
     taskSubmitButton.disabled = true;
-    added.then(function (saved) {
+    added.then(function (/** @type {boolean} */ saved) {
       taskSubmitButton.disabled = false;
       if (saved) {
         clearForm();
@@ -1760,7 +1800,7 @@ noticeCloseButton.addEventListener('click', hideNotice);
 dueSettingsButton.addEventListener('click', function () { goToView('reminders'); });
 settingsBackButton.addEventListener('click', function () { goToView('tasks'); });
 settingsCancelButton.addEventListener('click', function () { goToView('tasks'); });
-settingsForm.addEventListener('submit', function (event) {
+settingsForm.addEventListener('submit', function (/** @type {Event} */ event) {
   event.preventDefault();
   saveSettings();
 });
@@ -1807,16 +1847,17 @@ function countGuestTasks() {
 // Способы входа текущего аккаунта. Supabase хранит их в user.app_metadata.providers
 // (например ['email', 'google']); запасной вариант — user.identities[].provider.
 // Если вход через Google и по почте ведёт в один аккаунт, здесь будут оба.
-function getLoginMethods(user) {
+function getLoginMethods(/** @type {CloudUser} */ user) {
   if (!user) return [];
   let list = user.app_metadata && Array.isArray(user.app_metadata.providers)
     ? user.app_metadata.providers
     : [];
   if (list.length === 0 && Array.isArray(user.identities)) {
-    list = user.identities.map(function (identity) { return identity && identity.provider; });
+    list = user.identities.map(function (/** @type {any} */ identity) { return identity && identity.provider; });
   }
+  /** @type {any[]} */
   const result = [];
-  list.forEach(function (name) {
+  list.forEach(function (/** @type {string} */ name) {
     if (typeof name === 'string' && name !== '' && result.indexOf(name) === -1) result.push(name);
   });
   return result;
@@ -1927,7 +1968,7 @@ function requestPhoneCode() {
   const generation = cloudGeneration;
   phoneBusy = true;
   renderPhoneLink();
-  return TechRegCloud.requestPhoneLink(authPhoneInput.value).then(function (result) {
+  return TechRegCloud.requestPhoneLink(authPhoneInput.value).then(function (/** @type {any} */ result) {
     phoneBusy = false;
     if (generation !== cloudGeneration) {
       return false;
@@ -1953,7 +1994,7 @@ function verifyPhoneCode() {
   const userIdBefore = currentUser && currentUser.id;
   phoneBusy = true;
   renderPhoneLink();
-  return TechRegCloud.verifyPhoneLink(phonePending, authPhoneCodeInput.value).then(function (result) {
+  return TechRegCloud.verifyPhoneLink(phonePending, authPhoneCodeInput.value).then(function (/** @type {any} */ result) {
     phoneBusy = false;
     if (generation !== cloudGeneration) {
       return false;
@@ -2023,7 +2064,7 @@ function unlinkWhatsApp() {
   const generation = cloudGeneration;
   waBusy = true;
   renderWhatsApp();
-  return TechRegCloud.unlinkWhatsApp().then(function (result) {
+  return TechRegCloud.unlinkWhatsApp().then(function (/** @type {any} */ result) {
     waBusy = false;
     if (generation !== cloudGeneration) {
       return false;
@@ -2052,7 +2093,7 @@ function loadWhatsAppLink() {
     return Promise.resolve(null);
   }
   const generation = cloudGeneration;
-  return TechRegCloud.getWhatsAppLink().then(function (result) {
+  return TechRegCloud.getWhatsAppLink().then(function (/** @type {any} */ result) {
     if (generation !== cloudGeneration) {
       return null;
     }
@@ -2071,7 +2112,7 @@ function requestWhatsAppCode() {
   const generation = cloudGeneration;
   waBusy = true;
   renderWhatsApp();
-  return TechRegCloud.requestWhatsAppCode(authWaInput.value).then(function (result) {
+  return TechRegCloud.requestWhatsAppCode(authWaInput.value).then(function (/** @type {any} */ result) {
     waBusy = false;
     if (generation !== cloudGeneration) {
       return false;
@@ -2090,7 +2131,7 @@ function requestWhatsAppCode() {
 }
 
 // Проверка, получил ли сервер сообщение (по кнопке и при возвращении на вкладку)
-function checkWhatsAppLink(quiet) {
+function checkWhatsAppLink(/** @type {boolean} */ quiet) {
   if (waBusy || mode !== 'cloud' || !waPending) {
     return Promise.resolve(false);
   }
@@ -2098,7 +2139,7 @@ function checkWhatsAppLink(quiet) {
   const expected = waPending.phone;
   waBusy = true;
   renderWhatsApp();
-  return TechRegCloud.getWhatsAppLink().then(function (result) {
+  return TechRegCloud.getWhatsAppLink().then(function (/** @type {any} */ result) {
     waBusy = false;
     if (generation !== cloudGeneration) {
       return false;
@@ -2143,7 +2184,7 @@ function requestLoginCode() {
   }
   loginBusy = true;
   renderPhoneLogin();
-  return TechRegCloud.requestPhoneLogin(authLoginPhone.value).then(function (result) {
+  return TechRegCloud.requestPhoneLogin(authLoginPhone.value).then(function (/** @type {any} */ result) {
     loginBusy = false;
     if (result.error) {
       loginPhonePending = null;
@@ -2166,7 +2207,7 @@ function verifyLoginCode() {
   }
   loginBusy = true;
   renderPhoneLogin();
-  return TechRegCloud.verifyPhoneLogin(loginPhonePending, authLoginCode.value).then(function (result) {
+  return TechRegCloud.verifyPhoneLogin(loginPhonePending, authLoginCode.value).then(function (/** @type {any} */ result) {
     loginBusy = false;
     if (result.error) {
       showNotice('Вход не выполнен: ' + result.error.message, 'save-error');
@@ -2198,7 +2239,7 @@ function importGuestTasks() {
   const generation = cloudGeneration;
   importBusy = true;
   renderAuthPanel();
-  return TechRegCloud.importLocalTasks(guestTasks).then(function (result) {
+  return TechRegCloud.importLocalTasks(guestTasks).then(function (/** @type {any} */ result) {
     importBusy = false;
     if (generation !== cloudGeneration) {
       return false;
@@ -2228,12 +2269,13 @@ function periodsInUse() {
   return mode === 'cloud' && periodsReady && periods.length > 0;
 }
 
-function findPeriod(id) {
+function findPeriod(/** @type {string} */ id) {
   return periods.find(function (p) { return p.id === id; }) || null;
 }
 
 // Варианты выбора периода: '' — без периода
 function periodOptions() {
+  /** @type {Record<string, any>} */
   const options = { '': 'Без периода' };
   periods.forEach(function (p) {
     options[p.id] = p.title + (p.isActive ? ' (активный)' : '');
@@ -2245,7 +2287,7 @@ function loadPeriods() {
   const generation = cloudGeneration;
   periodsReady = false;
   periods = [];
-  return TechRegCloud.checkPeriodsSupport().then(function (support) {
+  return TechRegCloud.checkPeriodsSupport().then(function (/** @type {any} */ support) {
     if (generation !== cloudGeneration) {
       return;
     }
@@ -2253,7 +2295,7 @@ function loadPeriods() {
       renderPeriods(); // таблицы периодов нет — блок скрыт
       return;
     }
-    return TechRegCloud.listPeriods().then(function (result) {
+    return TechRegCloud.listPeriods().then(function (/** @type {any} */ result) {
       if (generation !== cloudGeneration) {
         return;
       }
@@ -2275,7 +2317,7 @@ function loadPeriods() {
 // сервере не настроены (миграция не применена) — ответ «нет», блок скрыт.
 function loadAdmin() {
   const generation = cloudGeneration;
-  return TechRegCloud.checkIsAdmin().then(function (result) {
+  return TechRegCloud.checkIsAdmin().then(function (/** @type {any} */ result) {
     if (generation !== cloudGeneration) {
       return;
     }
@@ -2291,6 +2333,10 @@ function loadAdmin() {
 // Строка «Последняя успешная копия». Старше двух суток — выделяется красным.
 const BACKUP_STALE_MS = 2 * 24 * 60 * 60 * 1000;
 
+/**
+ * @param {string} text
+ * @param {boolean} [stale]
+ */
 function showBackupDate(text, stale) {
   adminBackup.textContent = text;
   adminBackup.classList.toggle('backup-stale', stale === true);
@@ -2298,7 +2344,7 @@ function showBackupDate(text, stale) {
 
 function reloadBackupDate() {
   const generation = cloudGeneration;
-  return TechRegCloud.adminLastBackup().then(function (result) {
+  return TechRegCloud.adminLastBackup().then(function (/** @type {any} */ result) {
     if (generation !== cloudGeneration || !isAdmin) {
       return;
     }
@@ -2326,7 +2372,7 @@ function reloadAdminTasks() {
   adminState = 'loading';
   adminError = '';
   renderAdmin();
-  return TechRegCloud.adminListTasks().then(function (result) {
+  return TechRegCloud.adminListTasks().then(function (/** @type {any} */ result) {
     if (generation !== cloudGeneration) {
       return;
     }
@@ -2359,6 +2405,7 @@ function renderAdmin() {
   } else if (adminState === 'error') {
     adminStatus.textContent = 'Не удалось загрузить все задачи: ' + adminError;
   } else {
+    /** @type {Record<string, boolean>} */
     const owners = {};
     adminTasks.forEach(function (t) { owners[t.ownerEmail] = true; });
     adminStatus.textContent = 'Всего задач: ' + adminTasks.length + ', пользователей: ' + Object.keys(owners).length +
@@ -2403,6 +2450,7 @@ function renderPeriods() {
   taskPeriodSelect.innerHTML = '';
   taskPeriodField.hidden = !periodsInUse();
   if (periodsInUse()) {
+    /** @type {Record<string, any>} */
     const options = periodOptions();
     Object.keys(options).forEach(function (value) {
       const option = document.createElement('option');
@@ -2472,14 +2520,14 @@ function renderPeriods() {
 }
 
 // Общая обёртка: запрос к серверу, обновление списка, сообщение об ошибке
-function runPeriodAction(request, errorPrefix) {
+function runPeriodAction(/** @type {any} */ request, /** @type {string} */ errorPrefix) {
   if (periodBusy) {
     return Promise.resolve(false);
   }
   const generation = cloudGeneration;
   periodBusy = true;
   renderPeriods();
-  return request().then(function (result) {
+  return request().then(function (/** @type {any} */ result) {
     periodBusy = false;
     if (generation !== cloudGeneration) {
       return false;
@@ -2490,7 +2538,7 @@ function runPeriodAction(request, errorPrefix) {
       return false;
     }
     clearCloudError();
-    return TechRegCloud.listPeriods().then(function (list) {
+    return TechRegCloud.listPeriods().then(function (/** @type {any} */ list) {
       if (generation === cloudGeneration && !list.error) {
         periods = list.data;
       }
@@ -2501,13 +2549,13 @@ function runPeriodAction(request, errorPrefix) {
   });
 }
 
-function setPeriodActive(id, isActive) {
+function setPeriodActive(/** @type {string} */ id, /** @type {boolean} */ isActive) {
   return runPeriodAction(function () {
     return TechRegCloud.setPeriodActive(id, isActive);
   }, isActive ? 'Период не сделан активным' : 'Период не завершён');
 }
 
-function deletePeriod(id) {
+function deletePeriod(/** @type {string} */ id) {
   const period = findPeriod(id);
   if (!period || !confirm('Удалить период «' + period.title + '»?')) {
     return Promise.resolve(false);
@@ -2567,7 +2615,7 @@ function enterGuest() {
 
 // Переход в режим «Аккаунт»: задачи пользователя из Supabase.
 // Гостевые задачи в localStorage остаются без изменений.
-function enterCloud(user) {
+function enterCloud(/** @type {CloudUser} */ user) {
   cloudGeneration++;
   mode = 'cloud';
   authUnconfirmed = false;
@@ -2615,7 +2663,7 @@ function reloadCloudTasks() {
   const generation = cloudGeneration;
   reloadInFlight = generation;
 
-  return TechRegCloud.listTasks().then(function (result) {
+  return TechRegCloud.listTasks().then(function (/** @type {any} */ result) {
     if (generation !== cloudGeneration) {
       return;
     }
@@ -2648,6 +2696,10 @@ function reloadCloudTasks() {
 
 // Вошёл, вышел или сменился пользователь.
 // event — событие Supabase ('SIGNED_IN', 'SIGNED_OUT', 'INITIAL_SESSION'…)
+/**
+ * @param {CloudUser | null} user
+ * @param {string} [event]
+ */
 function applyUser(user, event) {
   if (user) {
     if (mode === 'cloud' && currentUser && currentUser.id === user.id) {
@@ -2695,7 +2747,7 @@ function markAuthUnconfirmed() {
 }
 
 // Результат проверки входа (при запуске и при повторных попытках)
-function handleAuthCheck(result) {
+function handleAuthCheck(/** @type {any} */ result) {
   if (mode !== 'loading') {
     return;
   }
@@ -2719,7 +2771,7 @@ function retryAuthCheck() {
     return;
   }
   authCheckInFlight = true;
-  TechRegCloud.getUser().then(function (result) {
+  TechRegCloud.getUser().then(function (/** @type {any} */ result) {
     authCheckInFlight = false;
     handleAuthCheck(result);
   });
@@ -2742,7 +2794,7 @@ function refreshCloudOnReturn() {
 }
 
 // Повторная отправка письма — не чаще раза в минуту
-function startMagicLinkCooldown(seconds) {
+function startMagicLinkCooldown(/** @type {number} */ seconds) {
   let left = seconds;
   authSubmitButton.disabled = true;
   authSubmitButton.textContent = 'Повторно через ' + left + ' с';
@@ -2759,7 +2811,7 @@ function startMagicLinkCooldown(seconds) {
 }
 
 // Вход: отправка ссылки на email
-authForm.addEventListener('submit', function (event) {
+authForm.addEventListener('submit', function (/** @type {Event} */ event) {
   event.preventDefault();
   if (!cloudAvailable || authSubmitButton.disabled) {
     return;
@@ -2772,7 +2824,7 @@ authForm.addEventListener('submit', function (event) {
   authSubmitButton.disabled = true;
   authSubmitButton.textContent = 'Отправка…';
 
-  TechRegCloud.sendMagicLink(email).then(function (result) {
+  TechRegCloud.sendMagicLink(email).then(function (/** @type {any} */ result) {
     if (result.error) {
       authSubmitButton.disabled = false;
       authSubmitButton.textContent = AUTH_SUBMIT_TEXT;
@@ -2800,7 +2852,7 @@ authWaCheckButton.addEventListener('click', function () { checkWhatsAppLink(fals
 // Вход через Google (кнопка видна, только если провайдер настроен)
 authGoogleButton.addEventListener('click', function () {
   authGoogleButton.disabled = true;
-  TechRegCloud.signInWithGoogle().then(function (result) {
+  TechRegCloud.signInWithGoogle().then(function (/** @type {any} */ result) {
     authGoogleButton.disabled = false;
     if (result.error) {
       showNotice('Вход через Google не выполнен: ' + result.error.message, 'save-error');
@@ -2809,7 +2861,7 @@ authGoogleButton.addEventListener('click', function () {
 });
 
 // Новый рабочий период. Правила (один активный, даты) проверяет база.
-periodForm.addEventListener('submit', function (event) {
+periodForm.addEventListener('submit', function (/** @type {Event} */ event) {
   event.preventDefault();
   const title = periodTitleInput.value.trim();
   if (title === '' || periodStartInput.value === '') {
@@ -2823,7 +2875,7 @@ periodForm.addEventListener('submit', function (event) {
       endsOn: periodEndInput.value,
       isActive: periodActiveInput.checked
     });
-  }, 'Период не создан').then(function (ok) {
+  }, 'Период не создан').then(function (/** @type {boolean} */ ok) {
     if (ok) {
       periodForm.reset();
       periodStartInput.value = getToday();
@@ -2841,9 +2893,9 @@ function logOut() {
   signingOut = true;
   authLogoutButton.disabled = true;
 
-  return TechRegCloud.signOut().then(function (result) {
+  return TechRegCloud.signOut().then(function (/** @type {any} */ result) {
     // Проверяем, действительно ли сессия завершена
-    return TechRegCloud.getUser().then(function (check) {
+    return TechRegCloud.getUser().then(function (/** @type {any} */ check) {
       authLogoutButton.disabled = false;
       if (check.data) {
         signingOut = false;
@@ -2889,7 +2941,7 @@ if (!cloudAvailable) {
   renderTasks();
   TechRegCloud.onUserChange(applyUser);
   authCheckInFlight = true;
-  TechRegCloud.getUser().then(function (result) {
+  TechRegCloud.getUser().then(function (/** @type {any} */ result) {
     authCheckInFlight = false;
     handleAuthCheck(result);
   });

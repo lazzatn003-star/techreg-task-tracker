@@ -23,6 +23,11 @@ function readConfig() {
   return global.window.TECHREG_CONFIG;
 }
 
+/**
+ * @param {AppConfig} config
+ * @param {typeof fetch} fetchImpl
+ * @param {number} [timeoutMs]
+ */
 async function checkDatabase(config, fetchImpl, timeoutMs) {
   try {
     const response = await fetchImpl(config.supabaseUrl + '/rest/v1/tasks?select=id&limit=1', {
@@ -41,7 +46,7 @@ async function checkDatabase(config, fetchImpl, timeoutMs) {
   }
 }
 
-async function handler(req, res) {
+async function handler(/** @type {any} */ req, /** @type {ServerResponse} */ res) {
   const started = Date.now();
   const ok = await checkDatabase(readConfig(), fetch);
   res.statusCode = ok ? 200 : 503;
