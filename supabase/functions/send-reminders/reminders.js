@@ -71,7 +71,7 @@
     }
     const tomorrow = addDays(today, 1);
     const inThreeDays = addDays(today, 3);
-    const groups = { overdue: [], today: [], soon: [] };
+    const groups = /** @type {{ overdue: any[], today: any[], soon: any[] }} */ ({ overdue: [], today: [], soon: [] });
 
     tasks.forEach(function (task) {
       if (task.status === 'done' || !isDate(task.deadline)) {

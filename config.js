@@ -47,3 +47,14 @@ window.TECHREG_CONFIG = {
   phoneLoginEnabled: true,
   phoneLoginChannel: 'sms'
 };
+
+// Превью Vercel (любой адрес *.vercel.app, кроме рабочего) не подключается к
+// рабочей базе: там только гостевой режим, задачи остаются в браузере.
+(function () {
+  if (typeof location === 'undefined') return; // /api/health читает этот файл на сервере
+  var host = location.hostname;
+  if (/\.vercel\.app$/.test(host) && host !== 'techreg-task-tracker.vercel.app') {
+    window.TECHREG_CONFIG.supabaseUrl = '';
+    window.TECHREG_CONFIG.supabasePublishableKey = '';
+  }
+})();

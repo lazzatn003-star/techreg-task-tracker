@@ -772,7 +772,7 @@ window.TechRegCloud = (function () {
         return { data: null, error: makeError('forbidden', 'Нет доступа к настройкам напоминаний.') };
       }
       const translated = translateError(error, response.status);
-      if (translated.kind === 'invalid') {
+      if (translated && translated.kind === 'invalid') {
         translated.message = 'Настройки не прошли проверку на сервере.';
       }
       return { data: null, error: translated };
