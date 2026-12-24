@@ -140,6 +140,7 @@ const adminSection = document.getElementById('admin-section');
 const adminRefreshButton = document.getElementById('admin-refresh');
 const adminStatus = document.getElementById('admin-status');
 const adminList = document.getElementById('admin-list');
+const adminBackup = document.getElementById('admin-backup');
 const periodList = document.getElementById('period-list');
 const periodForm = document.getElementById('period-form');
 const periodTitleInput = document.getElementById('period-title');
@@ -2281,7 +2282,38 @@ function loadAdmin() {
     isAdmin = result.data === true;
     renderAdmin();
     if (isAdmin) {
+      reloadBackupDate();
       return reloadAdminTasks();
+    }
+  });
+}
+
+// Строка «Последняя успешная копия». Старше двух суток — выделяется красным.
+const BACKUP_STALE_MS = 2 * 24 * 60 * 60 * 1000;
+
+function showBackupDate(text, stale) {
+  adminBackup.textContent = text;
+  adminBackup.classList.toggle('backup-stale', stale === true);
+}
+
+function reloadBackupDate() {
+  const generation = cloudGeneration;
+  return TechRegCloud.adminLastBackup().then(function (result) {
+    if (generation !== cloudGeneration || !isAdmin) {
+      return;
+    }
+    if (result.missing) {
+      showBackupDate('');
+    } else if (result.error) {
+      showBackupDate('Не удалось узнать дату последней копии: ' + result.error.message, true);
+    } else if (!result.data) {
+      showBackupDate('Резервных копий ещё не было.', true);
+    } else {
+      const finished = new Date(result.data.finishedAt);
+      const stale = Date.now() - finished.getTime() > BACKUP_STALE_MS;
+      showBackupDate('Последняя успешная копия: ' +
+        finished.toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) +
+        (stale ? ' — старше двух дней.' : '.'), stale);
     }
   });
 }
@@ -2319,6 +2351,7 @@ function renderAdmin() {
   adminList.innerHTML = '';
   if (adminSection.hidden) {
     adminStatus.textContent = '';
+    showBackupDate('');
     return;
   }
   if (adminState === 'loading') {
@@ -2357,6 +2390,7 @@ function renderAdmin() {
 }
 
 adminRefreshButton.addEventListener('click', function () {
+  reloadBackupDate();
   reloadAdminTasks();
 });
 

@@ -716,6 +716,25 @@ window.TechRegCloud = (function () {
     });
   }
 
+  // Дата последней успешной копии (миграция backup_runs), только для админа.
+  // missing — функции на сервере нет; data: null — копий ещё не было.
+  function adminLastBackup() {
+    return Promise.resolve().then(function () {
+      return client.rpc('admin_last_backup');
+    }).then(function (response) {
+      if (response.error) {
+        if (rolesMissing(response.error, response.status)) {
+          return { data: null, missing: true, error: null };
+        }
+        return { data: null, error: translateError(response.error, response.status) };
+      }
+      const row = response.data;
+      return { data: row && row.finished_at ? { finishedAt: row.finished_at } : null, error: null };
+    }, function (error) {
+      return { data: null, error: translateError(error) };
+    });
+  }
+
   // Все задачи всех пользователей (только чтение). Не админу сервер отвечает 42501.
   function adminListTasks() {
     return Promise.resolve().then(function () {
@@ -881,6 +900,7 @@ window.TechRegCloud = (function () {
     deleteTask: deleteTask,
     checkIsAdmin: checkIsAdmin,
     adminListTasks: adminListTasks,
+    adminLastBackup: adminLastBackup,
     checkPeriodsSupport: checkPeriodsSupport,
     arePeriodsSupported: arePeriodsSupported,
     listPeriods: listPeriods,

@@ -720,6 +720,34 @@ async function run() {
   check('C111', 'Нет JS-ошибок в сценариях ролей', w.__errors.length === 0, w.__errors.join(' | '));
   f.remove();
 
+  // ---------- Дата последней резервной копии в блоке админа ----------
+  const backupText = w => $(w, 'admin-backup').textContent;
+  const adminFrame = async function (setup) {
+    resetMockDb(); localStorage.clear(); seedRoles(); mockDb.rolesServer = true; mockDb.admins = { 'user-a': true };
+    setup();
+    const frame = await cloudFrame(USER_A); await settle(80);
+    return frame;
+  };
+  f = await adminFrame(function () { mockDb.backupServer = false; }); w = f.contentWindow;
+  check('C112', 'Миграции журнала копий нет: строка даты пустая, список задач админа работает',
+    backupText(w) === '' && adminTitles(w).length === 3 && w.__errors.length === 0, backupText(w));
+  f.remove();
+
+  f = await adminFrame(function () {}); w = f.contentWindow;
+  const never = backupText(w);
+  mockDb.backupAt = new Date().toISOString();
+  $(w, 'admin-refresh').click(); await settle(60);
+  check('C113', 'Копий не было — сказано прямо; после копии «Обновить» показывает свежую дату без пометки',
+    never === 'Резервных копий ещё не было.' && backupText(w).indexOf('Последняя успешная копия: ') === 0 &&
+    !$(w, 'admin-backup').classList.contains('backup-stale'), never + ' | ' + backupText(w));
+  mockDb.backupAt = new Date(Date.now() - 3 * 86400000).toISOString();
+  $(w, 'admin-refresh').click(); await settle(60);
+  const stale = backupText(w);
+  mockSessionEnded(); await settle(60);
+  check('C114', 'Копия старше двух дней выделена; после выхода строка очищена',
+    stale.indexOf('старше двух дней') !== -1 && backupText(w) === '', stale + ' | ' + backupText(w));
+  f.remove();
+
   localStorage.clear();
   document.getElementById('out').textContent = JSON.stringify({ results: results, list: true });
 }
