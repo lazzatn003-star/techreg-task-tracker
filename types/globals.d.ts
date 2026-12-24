@@ -18,3 +18,20 @@ interface Document {
 interface ParentNode {
   querySelector(selectors: string): any;
 }
+
+// Основные формы данных приложения
+interface Task {
+  id?: any;
+  title: string;
+  priority: string;
+  deadline: string;
+  status: string;
+  periodId?: any;
+  [key: string]: any;
+}
+// Строка из базы и ответ сервера приходят извне, поэтому поля заранее не заданы
+type DbRow = Record<string, any>;
+type CloudUser = Record<string, any>;
+type AppConfig = Record<string, any>;
+type ReminderSettings = Record<string, boolean>;
+type ServerResponse = { statusCode: number; setHeader(name: string, value: string): void; end(text: string): void };

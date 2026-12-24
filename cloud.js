@@ -13,6 +13,8 @@ window.TechRegCloud = (function () {
   const TABLE = 'tasks';
   const REQUEST_TIMEOUT_MS = 15000;
 
+  /** @type {any} */
+
   let client = null;
   let unavailableReason = '';
   let googleEnabled = false;
@@ -25,7 +27,7 @@ window.TechRegCloud = (function () {
   // ----- Проверка настроек -----
 
   // Расшифровывает среднюю часть JWT (для проверки роли ключа)
-  function readJwtPayload(token) {
+  function readJwtPayload(/** @type {string} */ token) {
     const parts = token.split('.');
     if (parts.length !== 3) {
       return null;
@@ -39,7 +41,7 @@ window.TechRegCloud = (function () {
   }
 
   // Возвращает текст проблемы или '' если настройки подходят
-  function checkConfig(config) {
+  function checkConfig(/** @type {AppConfig} */ config) {
     if (!config || !config.supabaseUrl || !config.supabasePublishableKey) {
       return 'Вход в аккаунт пока не настроен.';
     }
@@ -72,13 +74,17 @@ window.TechRegCloud = (function () {
 
   // ----- Ошибки -----
 
-  function makeError(kind, message) {
+  function makeError(/** @type {string} */ kind, /** @type {string} */ message) {
     return { kind: kind, message: message };
   }
 
   // Переводит ошибку Supabase или сети в понятное сообщение.
   // httpStatus — статус ответа: supabase-js кладёт его в сам ответ
   // (result.status), а не в объект ошибки.
+  /**
+   * @param {any} error
+   * @param {number} [httpStatus]
+   */
   function translateError(error, httpStatus) {
     if (!error) {
       return null;
@@ -145,7 +151,7 @@ window.TechRegCloud = (function () {
   }
 
   // fetch с ограничением по времени, чтобы запрос не «висел» бесконечно
-  function fetchWithTimeout(input, init) {
+  function fetchWithTimeout(/** @type {any} */ input, /** @type {any} */ init) {
     const controller = new AbortController();
     const timer = setTimeout(function () { controller.abort(); }, REQUEST_TIMEOUT_MS);
     const options = Object.assign({}, init || {});
@@ -157,7 +163,7 @@ window.TechRegCloud = (function () {
   }
 
   // Выполняет запрос и всегда возвращает { data, error }
-  function run(promiseFactory) {
+  function run(/** @type {() => Promise<any>} */ promiseFactory) {
     let promise;
     try {
       promise = promiseFactory();
@@ -176,7 +182,7 @@ window.TechRegCloud = (function () {
 
   // ----- Преобразование строк базы в задачи приложения -----
 
-  function rowToTask(row) {
+  function rowToTask(/** @type {DbRow} */ row) {
     return {
       id: row.id,
       title: row.title,
@@ -187,7 +193,8 @@ window.TechRegCloud = (function () {
     };
   }
 
-  function taskToRow(fields) {
+  function taskToRow(/** @type {Record<string, any>} */ fields) {
+    /** @type {Record<string, any>} */
     const row = {
       title: fields.title,
       priority: fields.priority,
@@ -209,7 +216,7 @@ window.TechRegCloud = (function () {
   }
   const PERIOD_COLUMNS = 'id, title, starts_on, ends_on, is_active, created_at';
 
-  function rowToPeriod(row) {
+  function rowToPeriod(/** @type {DbRow} */ row) {
     return {
       id: row.id,
       title: row.title,
@@ -222,7 +229,7 @@ window.TechRegCloud = (function () {
   // ----- Публичные функции -----
 
   // Создаёт клиент. Возвращает true, если режим «Аккаунт» доступен.
-  function init(config) {
+  function init(/** @type {AppConfig} */ config) {
     if (location.protocol !== 'http:' && location.protocol !== 'https:') {
       unavailableReason = 'Вход в аккаунт работает, только когда сайт открыт по адресу http(s)://, а не как файл.';
       return false;
@@ -298,8 +305,8 @@ window.TechRegCloud = (function () {
   // callback(user | null) — вызывается при входе, выходе и смене пользователя.
   // Вызов откладывается через setTimeout: внутри onAuthStateChange нельзя
   // ждать других запросов Supabase.
-  function onUserChange(callback) {
-    client.auth.onAuthStateChange(function (event, session) {
+  function onUserChange(/** @type {Function} */ callback) {
+    client.auth.onAuthStateChange(function (/** @type {Event} */ event, /** @type {any} */ session) {
       setTimeout(function () {
         callback(session ? session.user : null, event);
       }, 0);
@@ -307,7 +314,7 @@ window.TechRegCloud = (function () {
   }
 
   // Отправляет письмо со ссылкой для входа
-  function sendMagicLink(email) {
+  function sendMagicLink(/** @type {string} */ email) {
     return run(function () {
       return client.auth.signInWithOtp({
         email: email,
@@ -345,11 +352,11 @@ window.TechRegCloud = (function () {
     return Boolean(client) && phoneLinkEnabled;
   }
 
-  function normalizePhone(phone) {
+  function normalizePhone(/** @type {string} */ phone) {
     return String(phone || '').replace(/[\s()-]/g, '');
   }
 
-  function requestPhoneLink(phone) {
+  function requestPhoneLink(/** @type {string} */ phone) {
     const value = normalizePhone(phone);
     if (!/^\+[1-9][0-9]{7,14}$/.test(value)) {
       return Promise.resolve({ data: null, error: makeError('invalid', 'Введите номер в международном формате, например +79991234567.') });
@@ -361,7 +368,7 @@ window.TechRegCloud = (function () {
     });
   }
 
-  function verifyPhoneLink(phone, code) {
+  function verifyPhoneLink(/** @type {string} */ phone, /** @type {string} */ code) {
     const value = normalizePhone(phone);
     const token = String(code || '').trim();
     if (!/^[0-9]{4,10}$/.test(token)) {
@@ -393,13 +400,13 @@ window.TechRegCloud = (function () {
   }
 
   // Функции или таблицы нет на сервере — миграция WhatsApp не применена
-  function whatsappMissing(error, status) {
+  function whatsappMissing(/** @type {any} */ error, /** @type {number} */ status) {
     const code = error && error.code;
     return code === 'PGRST202' || code === 'PGRST205' || code === '42883' || code === '42P01' ||
       (status === 404 && !code);
   }
 
-  function requestWhatsAppCode(phone) {
+  function requestWhatsAppCode(/** @type {string} */ phone) {
     const value = normalizePhone(phone);
     if (!/^\+[1-9][0-9]{7,14}$/.test(value)) {
       return Promise.resolve({ data: null, error: makeError('invalid', 'Введите номер в международном формате, например +79991234567.') });
@@ -439,6 +446,7 @@ window.TechRegCloud = (function () {
         }
         return { data: null, error: translateError(response.error, response.status) };
       }
+      /** @type {Record<string, any>} */
       const row = Array.isArray(response.data) && response.data.length ? response.data[0] : null;
       return { data: row ? { phone: row.phone, verifiedAt: row.verified_at } : null, error: null };
     }, function (error) {
@@ -454,7 +462,7 @@ window.TechRegCloud = (function () {
     return Boolean(client) && phoneLoginEnabled;
   }
 
-  function requestPhoneLogin(phone) {
+  function requestPhoneLogin(/** @type {string} */ phone) {
     const value = normalizePhone(phone);
     if (!/^\+[1-9][0-9]{7,14}$/.test(value)) {
       return Promise.resolve({ data: null, error: makeError('invalid', 'Введите номер в международном формате, например +79991234567.') });
@@ -477,7 +485,7 @@ window.TechRegCloud = (function () {
     });
   }
 
-  function verifyPhoneLogin(phone, code) {
+  function verifyPhoneLogin(/** @type {string} */ phone, /** @type {string} */ code) {
     const value = normalizePhone(phone);
     const token = String(code || '').trim();
     if (!/^[0-9]{4,10}$/.test(token)) {
@@ -531,7 +539,8 @@ window.TechRegCloud = (function () {
   // fields.id (необязательно) — номер новой задачи, придуманный приложением.
   // Повтор того же добавления отклоняет первичный ключ tasks (23505). Если эта
   // задача уже есть среди своих, добавление считается успешным и она возвращается.
-  function createTask(fields) {
+  function createTask(/** @type {Record<string, any>} */ fields) {
+    /** @type {Record<string, any>} */
     const row = taskToRow(fields);
     if (fields.id) {
       row.id = fields.id;
@@ -557,8 +566,9 @@ window.TechRegCloud = (function () {
 
   // Изменяет задачу. Если задачи уже нет (удалена в другом месте) —
   // ошибка kind = 'not_found'.
-  function updateTask(id, fields) {
+  function updateTask(/** @type {string} */ id, /** @type {Record<string, any>} */ fields) {
     // Отправляем только переданные поля (например, только status)
+    /** @type {Record<string, any>} */
     const row = {};
     ['title', 'priority', 'status'].forEach(function (name) {
       if (Object.prototype.hasOwnProperty.call(fields, name)) {
@@ -584,7 +594,7 @@ window.TechRegCloud = (function () {
     });
   }
 
-  function deleteTask(id) {
+  function deleteTask(/** @type {string} */ id) {
     return run(function () {
       return client.from(TABLE).delete().eq('id', id).select('id');
     }).then(function (result) {
@@ -634,7 +644,7 @@ window.TechRegCloud = (function () {
   }
 
   // Правила проверяет база: второй активный период -> 23505
-  function periodError(error) {
+  function periodError(/** @type {any} */ error) {
     if (error && error.kind === 'conflict') {
       return makeError('conflict', 'Активный период уже есть. Сначала завершите текущий активный период.');
     }
@@ -647,7 +657,7 @@ window.TechRegCloud = (function () {
     return error;
   }
 
-  function createPeriod(fields) {
+  function createPeriod(/** @type {Record<string, any>} */ fields) {
     return run(function () {
       return client.from('work_periods').insert({
         title: fields.title,
@@ -660,7 +670,7 @@ window.TechRegCloud = (function () {
     });
   }
 
-  function setPeriodActive(id, isActive) {
+  function setPeriodActive(/** @type {string} */ id, /** @type {boolean} */ isActive) {
     return run(function () {
       return client.from('work_periods').update({ is_active: isActive }).eq('id', id).select(PERIOD_COLUMNS);
     }).then(function (result) {
@@ -674,7 +684,7 @@ window.TechRegCloud = (function () {
     });
   }
 
-  function deletePeriod(id) {
+  function deletePeriod(/** @type {string} */ id) {
     return run(function () {
       return client.from('work_periods').delete().eq('id', id).select('id');
     }).then(function (result) {
@@ -694,7 +704,7 @@ window.TechRegCloud = (function () {
   // Интерфейс только решает, показывать ли блок «Админ: все задачи».
 
   // Функции нет на сервере — миграция ролей не применена
-  function rolesMissing(error, status) {
+  function rolesMissing(/** @type {any} */ error, /** @type {number} */ status) {
     const code = error && error.code;
     return code === 'PGRST202' || code === '42883' || (status === 404 && !code);
   }
@@ -751,7 +761,7 @@ window.TechRegCloud = (function () {
       }
       const rows = Array.isArray(response.data) ? response.data : [];
       return {
-        data: rows.map(function (row) {
+        data: rows.map(function (/** @type {DbRow} */ row) {
           return {
             id: row.id,
             ownerEmail: row.owner_email || '',
@@ -801,7 +811,7 @@ window.TechRegCloud = (function () {
   }
 
   // data: настройки пользователя или null, если строки ещё нет
-  function getReminderSettings(userId) {
+  function getReminderSettings(/** @type {string} */ userId) {
     return settingsRequest(function () {
       return client.from(SETTINGS_TABLE).select(SETTINGS_COLUMNS).eq('user_id', userId).limit(1);
     }).then(function (result) {
@@ -814,8 +824,10 @@ window.TechRegCloud = (function () {
   // loaded — значения, с которыми была открыта форма. В базу уходят только
   // изменённые поля: старая вкладка не включит обратно письма, от которых
   // пользователь отказался в другой вкладке.
-  function saveReminderSettings(userId, settings, loaded) {
+  function saveReminderSettings(/** @type {string} */ userId, /** @type {ReminderSettings} */ settings, /** @type {any} */ loaded) {
+    /** @type {Record<string, any>} */
     const row = {};
+    /** @type {Record<string, any>} */
     const changes = {};
     SETTINGS_FIELDS.forEach(function (name) {
       row[name] = settings[name] === true;
@@ -841,7 +853,7 @@ window.TechRegCloud = (function () {
           .insert(Object.assign({ user_id: userId }, row)).select(SETTINGS_COLUMNS);
       });
     }
-    function done(result) {
+    function done(/** @type {any} */ result) {
       if (result.error) {
         return { data: null, error: result.error };
       }
@@ -866,7 +878,7 @@ window.TechRegCloud = (function () {
   // ----- Перенос гостевых задач в аккаунт -----
   // Сервер не создаёт дублей (unique (user_id, local_id)) и не перезаписывает
   // уже перенесённые задачи. localStorage этот вызов не меняет.
-  function importLocalTasks(localTasks) {
+  function importLocalTasks(/** @type {Task[]} */ localTasks) {
     return run(function () {
       return client.rpc('import_local_tasks', { p_tasks: localTasks });
     });
