@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node tests/flags/test_flags.js && node tests/health/test_health.js && node tests/reminders/test_window.js && node tests/reminders/test_core.mjs && node tests/reminders/test_db.mjs && node tests/reminders/test_send.mjs && node tests/reminders/test_owner_sql.mjs"
+    "test": "node tests/flags/test_flags.js && node tests/flags/test_preview_db.js && node tests/health/test_health.js && node tests/reminders/test_window.js && node tests/reminders/test_core.mjs && node tests/reminders/test_db.mjs && node tests/reminders/test_send.mjs && node tests/reminders/test_owner_sql.mjs"
   },
   "devDependencies": {
     "typescript": "5.9.3"
