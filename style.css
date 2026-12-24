@@ -615,6 +615,11 @@ article.card.auth {
   overflow-wrap: anywhere;
 }
 
+.backup-stale {
+  color: #991b1b;
+  font-weight: 600;
+}
+
 .period-dates {
   display: block;
   color: var(--color-muted);

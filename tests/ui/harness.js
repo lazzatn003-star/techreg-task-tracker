@@ -88,7 +88,9 @@ function resetMockDb() {
     phoneUsers: {}, loginOtp: null, phoneLoginCalls: [], createdByPhone: [],
     // Роли (ИМИТАЦИЯ сервера, миграция 20261118100000): применена ли миграция, кто админ,
     // почта владельцев задач, вызовы is_admin/admin_list_tasks (отдельно от rpcCalls)
-    rolesServer: false, admins: {}, emails: {}, adminCalls: [], adminRevoked: false
+    rolesServer: false, admins: {}, emails: {}, adminCalls: [], adminRevoked: false,
+    // Журнал копий: есть ли функция на сервере и время последней копии
+    backupServer: true, backupAt: null
   };
 }
 resetMockDb();
@@ -213,6 +215,16 @@ function mockClient(win) {
   return {
     from: function (table) { return builder(table); },
     rpc: function (name, args) {
+      // Дата копии: как admin_last_backup() миграции 20261224090000 (null — копий не было)
+      if (name === 'admin_last_backup') {
+        return later(function () {
+          if (db.backupServer === false) {
+            return { data: null, status: 404, error: { code: 'PGRST202', message: 'Could not find the function public.admin_last_backup' } };
+          }
+          if (!db.session || db.admins[db.session.user.id] !== true) return { data: null, status: 403, error: { code: '42501', message: 'Только для администратора' } };
+          return { data: db.backupAt ? { finished_at: db.backupAt, file_name: 'test.zip.gpg', size_bytes: 1 } : null, error: null };
+        });
+      }
       // Роли: как функции миграции 20261118100000 — роль проверяет «сервер»
       if (name === 'is_admin' || name === 'admin_list_tasks') {
         return later(function () {
