@@ -61,8 +61,27 @@ python -I scripts/restore/drill_local.py
 ```
 
 Скрипт просит скачать копию из Google Диска (и замеряет время), дважды показывает адрес, спрашивает ключ,
-восстанавливает и печатает настоящую запись. Затем сверка с продакшном (шаг 5 ниже; пароль новой базы и порт —
-в `%TEMP%\techreg-restore-drill\state.json`). В конце обязательно:
+восстанавливает и печатает настоящую запись. Временная база остаётся работать, чтобы сверить числа.
+
+Затем сверка с продакшном. Получить SQL:
+
+```powershell
+python -I scripts/restore/drill_local.py --sql
+```
+
+Выполнить его в SQL Editor **продакшна** (это только `select`), ответ сохранить в файл `prod.json` в корне
+проекта (кнопка Export → Copy as JSON, вставить в Блокнот). Сверить:
+
+```powershell
+python -I scripts/restore/drill_local.py --compare prod.json
+```
+
+«совпадает» и «объяснимо» — хорошо. «ПОТЕРЯ» или «НЕ ОБЪЯСНЕНО» — копии доверять нельзя, разобраться.
+В конце обязательно удалить `prod.json` и временную базу:
+
+```powershell
+Remove-Item prod.json
+```
 
 ```powershell
 python -I scripts/restore/drill_local.py --cleanup

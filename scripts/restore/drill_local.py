@@ -1,6 +1,8 @@
 """Пробное восстановление настоящей копии в новую пустую базу на этом компьютере.
 
     python -I scripts/restore/drill_local.py          скачать, восстановить, показать запись
+    python -I scripts/restore/drill_local.py --sql       напечатать SQL подсчёта строк для продакшна
+    python -I scripts/restore/drill_local.py --compare prod.json   сверить копию с ответом продакшна
     python -I scripts/restore/drill_local.py --cleanup   остановить базу и удалить открытые данные
 
 Запускает владелец: ключ шифрования вводится с клавиатуры и никуда не пишется.
@@ -64,6 +66,25 @@ def download(second_dir, downloads):
     sys.exit("Файл не появился за 30 минут.")
 
 
+def compare(prod_json):
+    """Сверка восстановленной копии; порт, пароль и время копии берутся из папки проверки."""
+    manifest = os.path.join(DRILL, "manifest.json")
+    if not os.path.exists(manifest):
+        sys.exit("Сначала восстановите копию: drill_local.py")
+    script = [sys.executable, "-I", os.path.join(HERE, "compare_counts.py")]
+    if prod_json is None:
+        with open(manifest, encoding="utf-8") as f:
+            created = json.load(f)["created_at"]
+        return subprocess.run(script + ["--print-sql", "--backup-time", created]).returncode
+    with open(STATE, encoding="utf-8") as f:
+        state = json.load(f)
+    os.makedirs(REPORT, exist_ok=True)
+    env = dict(os.environ, PGPASSWORD_COPY=state["password"])
+    return subprocess.run(script + ["--copy-host", "127.0.0.1", "--copy-port", str(state["port"]),
+                                    "--prod-json", prod_json, "--manifest", manifest,
+                                    "--out", os.path.join(REPORT, "counts.md")], env=env).returncode
+
+
 def cleanup():
     if not os.path.exists(DRILL):
         print("Убирать нечего.")
@@ -87,12 +108,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--cleanup", action="store_true")
+    ap.add_argument("--sql", action="store_true", help="SQL подсчёта строк для продакшна")
+    ap.add_argument("--compare", metavar="PROD.JSON", help="сверить копию с ответом продакшна")
     ap.add_argument("--file", help="готовый файл копии (без шага скачивания)")
     ap.add_argument("--download-seconds", type=float,
                     help="время скачивания, если --file уже скачан из Google Диска")
     args = ap.parse_args()
     if args.cleanup:
         return cleanup()
+    if args.sql or args.compare:
+        sys.exit(compare(args.compare))
     if os.path.exists(DRILL):
         sys.exit("Прошлая проверка не убрана. Сначала: drill_local.py --cleanup")
 
@@ -157,7 +182,7 @@ def main():
                    "finished": datetime.datetime.now().astimezone().isoformat(timespec="seconds")},
                   f, ensure_ascii=False, indent=2)
     print("Готово. Сделайте снимок этого окна и напишите Claude «готово».")
-    print("Базу пока не убирайте: Claude сверит число строк.")
+    print("Базу пока не убирайте: сначала сверка (--sql, затем --compare prod.json).")
 
 
 if __name__ == "__main__":
